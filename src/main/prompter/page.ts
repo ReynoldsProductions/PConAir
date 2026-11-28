@@ -14,6 +14,13 @@
  * while the confidence monitor beside it does not:
  *   ?mirror=x|y|xy|none  ?font=<px>  ?line=<0-100>  ?theme=white|amber|green
  *   ?width=<px>          ?indicator=0
+ *
+ * Reading position: the page also reports which character of the script sits
+ * on its reading marker (src/main/prompter/reading.ts), so consumers with no
+ * layout of their own, such as Companion button text, can show the line the
+ * talent is reading. `?primary=1` marks this display as the one to trust over
+ * others (the app's own output window always does); `?reading=0` stops a
+ * display from reporting at all, e.g. a confidence monitor at another size.
  */
 export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -104,6 +111,8 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
   var ALIGNS = ['left', 'center', 'right', 'justify'];
   var alignOverride = ALIGNS.indexOf(qs.get('align')) >= 0 ? qs.get('align') : null;
   var mirrorParam = qs.get('mirror');
+  var reportReading = qs.get('reading') !== '0';
+  var primaryDisplay = qs.get('primary') === '1';
 
   // Park the rule before the first state arrives so it does not flash at the
   // top of the screen on load; applyLayout takes over from here.
@@ -121,6 +130,18 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
   var clockSkewMs = 0;   // serverNow - localNow, so a device with a wrong clock still agrees
   var lastRendered = '';
   var lastTransform = null;
+
+  // Reading position. paras maps each rendered <p> back to its offset in the
+  // script string; lineMap holds the layout y of every line start, rebuilt
+  // only when the layout changes (text, size, margins, marker, resize).
+  var paras = [];
+  var lineMap = [];
+  var lineMapDirty = true;
+  var mirrorYActive = false;
+  var layoutKey = '';
+  var lastReadCheck = 0;
+  var lastReported = null;
+  var lastReportAt = 0;
 
   function serverNow() { return Date.now() + clockSkewMs; }
 
@@ -171,6 +192,13 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
     if (mirrorX) flips.push('scaleX(-1)');
     if (mirrorY) flips.push('scaleY(-1)');
     flipEl.style.transform = flips.join(' ');
+
+    mirrorYActive = Boolean(mirrorY);
+    var key = [size, scriptEl.style.lineHeight, pad, scriptEl.style.maxWidth, scriptEl.style.textAlign, pct, mirrorYActive].join('|');
+    if (key !== layoutKey) {
+      layoutKey = key;
+      lineMapDirty = true;
+    }
   }
 
   function renderScript() {
@@ -178,21 +206,106 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
     if (text === lastRendered) return;
     lastRendered = text;
     scriptEl.textContent = '';
-    var paragraphs = text.split(/\\n{2,}/);
-    for (var i = 0; i < paragraphs.length; i++) {
-      var block = paragraphs[i];
+    paras = [];
+    // Same split as text.split(/\\n{2,}/), keeping each block's offset in the
+    // script so a measured line can be reported as a character position.
+    var sep = /\\n{2,}/g;
+    var blocks = [];
+    var from = 0;
+    var m;
+    while ((m = sep.exec(text)) !== null) {
+      blocks.push({ text: text.slice(from, m.index), start: from });
+      from = m.index + m[0].length;
+    }
+    blocks.push({ text: text.slice(from), start: from });
+    for (var i = 0; i < blocks.length; i++) {
+      var block = blocks[i].text;
       if (block.trim() === '') continue;
       var p = document.createElement('p');
       // Bracketed blocks are stage directions, not copy to read aloud.
       if (/^\\s*[\\[(]/.test(block)) p.className = 'note';
       p.textContent = block;
       scriptEl.appendChild(p);
+      paras.push({ el: p, start: blocks[i].start, text: block });
     }
+    lineMapDirty = true;
     emptyEl.classList.toggle('hidden', text.trim() !== '');
     lastTransform = null;
   }
 
-  function frame() {
+  /** A rect's distance from the top of the script, undoing a vertical mirror. */
+  function layoutY(rect, base) {
+    return mirrorYActive ? base.bottom - rect.bottom : rect.top - base.top;
+  }
+
+  function layoutBottom(rect, base) {
+    return mirrorYActive ? base.bottom - rect.top : rect.bottom - base.top;
+  }
+
+  /**
+   * Record where each line starts, as [{ top, bottom, ci }] in script-layout
+   * px and script character offsets. Lines break at words, so measuring the first
+   * character of every word finds every line start at a fraction of the cost
+   * of measuring each character.
+   */
+  function buildLineMap() {
+    lineMapDirty = false;
+    lineMap = [];
+    if (typeof document.createRange !== 'function') return;
+    var range = document.createRange();
+    if (typeof range.getBoundingClientRect !== 'function') return;
+    var base = scriptEl.getBoundingClientRect();
+    var lastY = -Infinity;
+    var word = /\\S+/g;
+    for (var i = 0; i < paras.length; i++) {
+      var node = paras[i].el.firstChild;
+      if (!node) continue;
+      word.lastIndex = 0;
+      var w;
+      while ((w = word.exec(paras[i].text)) !== null) {
+        range.setStart(node, w.index);
+        range.setEnd(node, w.index + 1);
+        var rect = range.getBoundingClientRect();
+        var y = layoutY(rect, base);
+        if (y > lastY + 1) {
+          lineMap.push({ top: y, bottom: layoutBottom(rect, base), ci: paras[i].start + w.index });
+          lastY = y;
+        }
+      }
+    }
+  }
+
+  /**
+   * Character offset of the line on the reading marker, or null with no
+   * script. Text hangs below the rule (the leader parks the first line just
+   * under it), so the reading line is the first one not yet wholly above the
+   * rule: while the rule sits in a paragraph gap, that is the next line down.
+   */
+  function readingCharIndex(pos) {
+    if (lineMap.length === 0) return null;
+    var rule = pos + (markerPct() / 100) * window.innerHeight;
+    var lo = 0;
+    var hi = lineMap.length - 1;
+    if (lineMap[hi].bottom <= rule) return lineMap[hi].ci;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (lineMap[mid].bottom > rule) hi = mid; else lo = mid + 1;
+    }
+    return lineMap[lo].ci;
+  }
+
+  function maybeReport(ci, now) {
+    if (ci === null || !ws || ws.readyState !== 1) return;
+    // Resend now and then even when unchanged, in case the server restarted.
+    if (ci === lastReported && now - lastReportAt < 5000) return;
+    try {
+      ws.send(JSON.stringify({ type: 'prompter_reading', charIndex: ci, scriptLength: lastRendered.length }));
+      lastReported = ci;
+      lastReportAt = now;
+    } catch (e) { /* socket closing; the reconnect reports again */ }
+  }
+
+  function frame(ts) {
     if (prompter) {
       var maxScroll = Math.max(0, scriptEl.scrollHeight - window.innerHeight);
       var pos = Math.min(positionAt(prompter, serverNow()), maxScroll);
@@ -200,6 +313,12 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
       if (transform !== lastTransform) {
         scriptEl.style.transform = transform;
         lastTransform = transform;
+      }
+      var now = Date.now();
+      if (reportReading && now - lastReadCheck >= 100) {
+        lastReadCheck = now;
+        if (lineMapDirty) buildLineMap();
+        maybeReport(readingCharIndex(pos), now);
       }
     }
     requestAnimationFrame(frame);
@@ -236,13 +355,16 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
   function connect() {
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     try {
-      ws = new WebSocket(proto + '//' + location.host + '/ws?graphics=1');
+      var query = '/ws?graphics=1';
+      if (reportReading) query += '&reading=1' + (primaryDisplay ? '&primary=1' : '');
+      ws = new WebSocket(proto + '//' + location.host + query);
     } catch (e) {
       scheduleReconnect();
       return;
     }
     ws.onopen = function () {
       retryMs = 500;
+      lastReported = null; // a fresh socket has told the server nothing yet
       statusEl.classList.add('hidden');
       // Re-read the clock on every reconnect: the device may have slept.
       hydrate();
@@ -265,7 +387,11 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
     retryMs = Math.min(retryMs * 2, 10000);
   }
 
-  window.addEventListener('resize', function () { lastTransform = null; });
+  window.addEventListener('resize', function () { lastTransform = null; lineMapDirty = true; });
+  // Web fonts can land after the first layout and move every line break.
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(function () { lineMapDirty = true; });
+  }
 
   hydrate().then(connect);
   requestAnimationFrame(frame);

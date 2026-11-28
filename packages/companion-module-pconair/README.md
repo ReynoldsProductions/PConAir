@@ -139,7 +139,7 @@ possession, score leader, watchdog unresponsive, memory pressure, current preset
 All GSC-compat names preserved (`current_slide`, `slide_info`, …) plus the full
 PConAir state: slides (index/count/title/urls/notes/offline/cache), lower thirds
 (cue/playlist), still store + slideshow, stagetimer, tunnel, render outputs,
-prompter (enabled/scrolling/speed/font/script-loaded/mirrored), scoreboard (teams, scores, clocks,
+prompter (enabled/scrolling/speed/font/script-loaded/mirrored; reading line, progress and source; `prompter_tile_<row>_<key>` text across a grid of keys, sized in the connection settings, with matching **Prompter Text** presets; see docs/prompter.md), scoreboard (teams, scores, clocks,
 possession, fouls, timeouts), graphics lower third (name/title/subtitle/theme),
 watchdog + memory health, background, displays, A/B instance urls/readiness, and
 the live connection transport.

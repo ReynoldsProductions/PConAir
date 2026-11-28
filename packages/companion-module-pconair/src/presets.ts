@@ -1,7 +1,35 @@
 import { combineRgb, type CompanionPresetDefinition } from '@companion-module/base'
 import type { ScriptDocInfo } from './client.js'
+import { DEFAULT_TILE_LAYOUT, tileVariableId, type TileLayout } from './prompter-tiles.js'
 
 /** Preset id-safe slug from a saved script's id (already a server-assigned uuid, but non-alnum chars are stripped defensively). */
+/**
+ * One button per key of the prompter text grid (prompter-tiles.ts). Row 1 is
+ * the line on the reading marker, in white; later rows are what comes next,
+ * dimmed so the eye lands on the live line first. Text only, no action:
+ * the dials and transport buttons stay wherever the operator put them.
+ */
+function prompterTextPresets(layout: TileLayout): Record<string, CompanionPresetDefinition> {
+  const black = combineRgb(0, 0, 0)
+  const live = combineRgb(255, 255, 255)
+  const upcoming = combineRgb(140, 140, 140)
+  const out: Record<string, CompanionPresetDefinition> = {}
+  for (let r = 1; r <= layout.rows; r++) {
+    for (let c = 1; c <= layout.cols; c++) {
+      const id = tileVariableId(r, c)
+      out[id] = {
+        type: 'button',
+        category: 'Prompter Text',
+        name: `Prompter Text: Row ${r} Key ${c}`,
+        style: { text: `$(pconair:${id})`, size: 'auto', color: r === 1 ? live : upcoming, bgcolor: black },
+        feedbacks: [],
+        steps: [{ down: [], up: [] }],
+      }
+    }
+  }
+  return out
+}
+
 function scriptPresetId(docId: string): string {
   return `script_load_${docId.replace(/[^a-zA-Z0-9_-]/g, '_')}`
 }
@@ -32,7 +60,10 @@ function scriptLoadPresets(
   return out
 }
 
-export function buildPresets(scriptDocs: ScriptDocInfo[] = []): Record<string, CompanionPresetDefinition> {
+export function buildPresets(
+  scriptDocs: ScriptDocInfo[] = [],
+  tileLayout: TileLayout = DEFAULT_TILE_LAYOUT
+): Record<string, CompanionPresetDefinition> {
   const gray = combineRgb(80, 80, 80)
   const white = combineRgb(255, 255, 255)
   const cyan = combineRgb(0, 180, 200)
@@ -559,6 +590,7 @@ export function buildPresets(scriptDocs: ScriptDocInfo[] = []): Record<string, C
       steps: [{ down: [], up: [] }],
     },
     ...scriptLoadPresets(scriptDocs, white, cyan),
+    ...prompterTextPresets(tileLayout),
 
     // 7.16 Reliability / system
     panic_toggle: {

@@ -1,4 +1,12 @@
 import {
+  DEFAULT_TILE_LAYOUT,
+  TILE_LIMITS,
+  normalizeTileLayout,
+  tileVariableDefinitions,
+  tileVariableValues,
+  type TileLayout,
+} from './prompter-tiles.js'
+import {
   InstanceBase,
   runEntrypoint,
   InstanceStatus,
@@ -18,6 +26,14 @@ export interface Config {
   port: number
   operator_pin: string
   polling_interval_ms: number
+  /** Prompter text grid (prompter-tiles.ts). Absent in configs saved before it existed. */
+  tile_rows?: number
+  tile_cols?: number
+  tile_chars?: number
+}
+
+function tileLayoutFrom(config: Partial<Config>): TileLayout {
+  return normalizeTileLayout({ rows: config.tile_rows, cols: config.tile_cols, maxChars: config.tile_chars })
 }
 
 const PACKAGE_REFRESH_MS = 30_000
@@ -42,8 +58,10 @@ class PcOnAirInstance extends InstanceBase<Config> {
   private scriptDocs: ScriptDocInfo[] = []
   private scriptDocsSnapshot = ''
   private scriptDocsRefreshTimer: NodeJS.Timeout | null = null
+  private tileLayout: TileLayout = DEFAULT_TILE_LAYOUT
 
   async init(config: Config): Promise<void> {
+    this.tileLayout = tileLayoutFrom(config)
     this.registerDefinitions()
     this.updateStatus(InstanceStatus.Connecting)
     this.setVariableValues({ connection_status: 'connecting', connected: '0', transport: '' })
@@ -82,6 +100,9 @@ class PcOnAirInstance extends InstanceBase<Config> {
     // names and scores sit on the buttons until the new host sends a snapshot.
     this.state = {}
     this.pkgStates.clear()
+    // The text grid's size decides which tile variables and presets exist.
+    this.tileLayout = tileLayoutFrom(config)
+    this.registerDefinitions()
     this.updateStatus(InstanceStatus.Connecting)
     this.pushAllVariables()
     this.setVariableValues({ connection_status: 'connecting' })
@@ -135,6 +156,42 @@ class PcOnAirInstance extends InstanceBase<Config> {
         width: 6,
         tooltip: 'Fallback polling interval if the WebSocket is unavailable',
       },
+      {
+        type: 'static-text',
+        id: 'tiles_info',
+        width: 12,
+        label: 'Prompter text on buttons',
+        value:
+          'Lays the script out across a grid of keys, starting at the line on the reading marker. Add the "Prompter Text" presets, one per key. The defaults fit a Stream Deck Studio (2 rows of 16).',
+      },
+      {
+        type: 'number',
+        id: 'tile_rows',
+        label: 'Text rows',
+        default: DEFAULT_TILE_LAYOUT.rows,
+        min: TILE_LIMITS.rows.min,
+        max: TILE_LIMITS.rows.max,
+        width: 4,
+      },
+      {
+        type: 'number',
+        id: 'tile_cols',
+        label: 'Keys per row',
+        default: DEFAULT_TILE_LAYOUT.cols,
+        min: TILE_LIMITS.cols.min,
+        max: TILE_LIMITS.cols.max,
+        width: 4,
+      },
+      {
+        type: 'number',
+        id: 'tile_chars',
+        label: 'Characters per key',
+        default: DEFAULT_TILE_LAYOUT.maxChars,
+        min: TILE_LIMITS.maxChars.min,
+        max: TILE_LIMITS.maxChars.max,
+        width: 4,
+        tooltip: 'Fewer characters means bigger text on each key',
+      },
     ]
   }
 
@@ -178,8 +235,12 @@ class PcOnAirInstance extends InstanceBase<Config> {
       ),
       ...this.pkgDefs.feedbacks,
     })
-    this.setVariableDefinitions([...VARIABLE_DEFINITIONS, ...this.pkgDefs.variableDefs])
-    this.setPresetDefinitions(buildPresets(this.scriptDocs))
+    this.setVariableDefinitions([
+      ...VARIABLE_DEFINITIONS,
+      ...tileVariableDefinitions(this.tileLayout),
+      ...this.pkgDefs.variableDefs,
+    ])
+    this.setPresetDefinitions(buildPresets(this.scriptDocs, this.tileLayout))
     this.pushAllVariables()
   }
 
@@ -277,6 +338,7 @@ class PcOnAirInstance extends InstanceBase<Config> {
   private pushAllVariables(): void {
     this.setVariableValues({
       ...stateToVariables(this.state, this.transport !== null, this.transport),
+      ...tileVariableValues(this.state, this.tileLayout),
       ...(this.pkgDefs ? this.pkgDefs.computeVariableValues() : {}),
     })
   }

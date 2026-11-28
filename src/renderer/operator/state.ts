@@ -1,4 +1,4 @@
-import { makePrompterState, makeCameraState, type AppState } from '../../shared/types';
+import { makePrompterState, makePrompterReadingState, makeCameraState, type AppState } from '../../shared/types';
 
 export type StateListener = (state: AppState) => void;
 
@@ -47,6 +47,7 @@ const DEFAULT_STATE: AppState = {
     configured: false,
   },
   prompter: makePrompterState(),
+  prompterReading: makePrompterReadingState(),
   graphics: { scoreboard: null, lowerThirds: { left: null, right: null } },
   camera: makeCameraState(),
 };

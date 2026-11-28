@@ -36,6 +36,45 @@ these override state on that display only:
 | `?align=center` | Text alignment: `left`, `center`, `right`, `justify` |
 | `?width=1200` | Older per-display cap on line length, in px |
 | `?theme=white` / `amber` / `green` | Text colour |
+| `?primary=1` | Trust this display's reading position over any other (see below). The app's own output window always is |
+| `?reading=0` | Don't report a reading position from this display |
+
+## Prompter text on Companion buttons
+
+The prompter's scroll position is in pixels, and how far a pixel takes you
+through the script depends on each display's font, width and margins. So the
+displays themselves say where the talent is reading: every `/prompter/` page
+works out which line of the script sits on its reading marker and reports that
+line's position in the text. PConAir publishes one of those reports as
+`prompterReading` in app state:
+
+- the app's own output window (Admin → Prompter → *Open output*) or a display
+  opened with `?primary=1` wins over any other display;
+- otherwise the display that connected first;
+- with no prompter display open, there is no reading position.
+
+The Companion module turns that into text across a grid of buttons. Row 1
+starts with the line on the reading marker; later rows carry on from it. With
+the defaults (2 rows of 16 keys, up to 7 characters a key) it fills a Stream
+Deck Studio:
+
+1. In the module's connection settings, set **Text rows**, **Keys per row** and
+   **Characters per key** to suit the surface. Fewer characters means bigger
+   text on each key.
+2. Drag the **Prompter Text** presets onto the keys, one per key: `Row 1 Key 1`
+   top left. Each shows `$(pconair:prompter_tile_<row>_<key>)`.
+
+Keys hold whole words; short words share a key and a word longer than one key
+is hyphenated. The text steps a line at a time as the talent reads, rather than
+scrolling smoothly.
+
+Other variables: `prompter_reading_text` (about one line from the marker, for a
+single wide button), `prompter_reading_percent` (progress through the script)
+and `prompter_reading_source` (`primary`, `display`, or `none` when no display
+is reporting, which is the first thing to check if the keys are blank).
+
+Reports come from the same read-only socket the display already uses, and they
+can only change what Companion shows, never what the talent reads.
 
 ## Script formatting
 

@@ -62,6 +62,16 @@ export interface PcoState {
     roomId: string | null
     configured: boolean
   }
+  /**
+   * Where the talent is reading, as an offset into `prompter.script`
+   * (`PrompterReadingState`, src/shared/types.ts). Absent from PConAir builds
+   * older than the reading-position feature.
+   */
+  prompterReading?: {
+    charIndex: number | null
+    source: 'primary' | 'display' | null
+    reporters: number
+  }
   prompter: {
     enabled: boolean
     scrolling: boolean

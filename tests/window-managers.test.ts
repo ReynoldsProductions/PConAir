@@ -81,6 +81,13 @@ describe('prompter window manager', () => {
     expect(electronMock.windows[0].options.x).toBe(1920); // display 2 origin x
   });
 
+  it('loads the prompter page as the primary reading display', async () => {
+    const mgr = createPrompterWindowManager({ getPort: () => 4000 });
+    await mgr.open(null);
+
+    expect(electronMock.windows[0].loadedUrl).toBe('http://127.0.0.1:4000/prompter/?primary=1');
+  });
+
   it('opens with context isolation on and node integration off', async () => {
     const mgr = createPrompterWindowManager({ getPort: () => 4000 });
     await mgr.open(null);
