@@ -1,6 +1,6 @@
 # Spec 25 — Network Outputs (PConAir Players)
 
-**Status:** Draft, not scheduled · **Date:** 2026-11-28 · **Depends on:** specs 06, 08, 15, 16 (all merged) · **Branch:** `spec/25-network-outputs`
+**Status:** Draft, open questions answered (§9), not scheduled · **Date:** 2026-11-28 · **Depends on:** specs 06, 08, 15, 16 (all merged) · **Branch:** `spec/25-network-outputs`
 **Not part of the orchestrator roadmap.** This spec does not change the hold on spec 24 recorded in `.agent/state.json`, and no firing should treat it as dispatchable work until Tom schedules it.
 
 ---
@@ -38,7 +38,7 @@ The model is **one brain, many screens**. That is different from the Director (`
 | | **Tier 1: browser player** | **Tier 2: PConAir Player mode** |
 |---|---|---|
 | What runs on the box | Any browser in kiosk mode, pointed at `http://<host>/player/` | The PConAir app itself, launched with `--player <host>` |
-| Install | None beyond a kiosk browser | The PConAir build for that platform |
+| Install | None beyond a kiosk browser | The full PConAir build for that platform, launched in player mode (decision §9 Q4) |
 | Can show | L3, stills, packages, prompter, slides (as a snapshot, see §3.8) | Everything, including live Google Slides and arbitrary URLs |
 | Reports | Frame rate, viewport, connection quality | Plus HDMI mode, refresh rate, temperature, screenshots for a confidence view |
 | Outputs per box | One (the browser window) | One per attached display (dual-HDMI boxes give two) |
@@ -61,7 +61,12 @@ The shell only ever frames same-origin PConAir pages. It never frames third-part
 
 A player output is addressed as `player:<playerId>:<outputIndex>`, for example `player:lectern:0`. This is the value stored in `claimedOutput`, alongside the display ids and `'obs'` already allowed there.
 
-- `playerId` is a slug the operator picks at pairing time (default: generated from the hostname). It's stable across reboots and IP changes, because it's bound to the device token, not to the address.
+- **`playerId` belongs to the hardware, not the host** (decision §9 Q3). The player generates it once and keeps it, so the same box has the same id on every host it's ever paired with, and a show profile that assigns `player:lectern:0` works at any venue the box travels to. The operator sets a display `name` per host; the id itself doesn't change.
+  - **Tier 2** stores `playerId` in its own app settings. The default is a slug from the hostname, editable in the player's local setup screen.
+  - **Tier 1** can't rely on `localStorage`, because browser storage belongs to one origin, so it's lost when the box is pointed at a different host. The kiosk URL carries the id, `/player/?id=lectern`, as part of the box's own setup. Without `?id=` the shell generates one, shows it next to the pairing code, and the kiosk URL should be updated to include it.
+  - The id is an address, not a credential. Authentication is the device token (§3.4), which is per host-and-player pair.
+  - **Collisions:** if a pairing request arrives with an id that's already paired, Admin refuses it unless the operator picks "Replace", the hardware-swap case: the old token is revoked and the new box takes over the id and its assignments.
+- It's stable across reboots and IP changes, because it's bound to the device, not to the address.
 - `outputIndex` is `0` for tier 1. For tier 2 it's the index of the attached display, so a dual-HDMI box exposes `:0` and `:1`.
 - Assignment goes through the existing `POST /api/render/:type/output { output }`. Packages and the prompter need the same treatment, so this spec adds `POST /api/packages/:id/render/:renderId/output` and `POST /api/prompter/output`, each storing a `claimedOutput`. Conflict handling is unchanged: warn, don't block.
 - **One output shows one thing.** Assigning a new content type to a player output replaces what it was showing. Layering several graphics on one output is the switcher's job, or a package's.
@@ -116,7 +121,9 @@ Players are long-lived, unattended, and may be on a network the operator doesn't
 4. The player sends the token on every WS connect: in the `Sec-WebSocket-Protocol` header, never in the URL, so it never ends up in logs.
 5. Admin can rename, revoke or re-pair a player. Revoking closes its socket immediately.
 
-Tokens live in the show-independent app settings, not the show profile, because a profile exported to another venue shouldn't carry device credentials. Profiles store assignments by `playerId` only.
+Tokens live in the show-independent app settings, not the show profile, because a profile exported to another venue shouldn't carry device credentials. Profiles store assignments by `playerId` only. Because `playerId` belongs to the device (§3.3), pairing a known box with a new host means a new token but the same id, so the profile's assignments apply as soon as it's paired.
+
+**Lost connection (decision §9 Q1).** A player that loses its host **holds its last frame** by default. It shows no warning on its own output, because that output may be on air; the operator sees the player go `offline` in the output selector and the Health dashboard instead. Each player output has a setting to go to black after N seconds instead, for keyed graphics where a stale frame is worse than none. When the host comes back, the player reconnects, hydrates, and shows the current state without operator action.
 
 ### 3.5 The `?player=1` WebSocket role
 
@@ -172,7 +179,7 @@ Add `matte` to `RenderBg`. The page renders as normal on a transparent backgroun
 | Content | On a tier 1 player today | Why | Tier 2 behavior |
 |---|---|---|---|
 | L3, stills, packages, prompter | Full fidelity | Native render pages | Same pages, top-level window |
-| **Slides** | A 1280-px snapshot of the current slide: no animations, no embedded video, soft at 1080p | `renderSlides()` shows `thumbnailCurrent`, captured with `capturePage()` and resized to 1280 (`src/main/slides/window-manager.ts:186`) | The player runs its own slides window (reusing `slides/window-manager.ts`) and follows the host's `slideIndex`. It needs its own Google session (§9 Q2). |
+| **Slides** | A 1280-px snapshot of the current slide: no animations, no embedded video, soft at 1080p | `renderSlides()` shows `thumbnailCurrent`, captured with `capturePage()` and resized to 1280 (`src/main/slides/window-manager.ts:186`) | The player runs its own slides window (reusing `slides/window-manager.ts`) and follows the host's `slideIndex`. It needs its own Google session, so this waits for phase 6 (§9 Q2). Until then, players show slides as the snapshot, which uses only the host's existing session. |
 | **URL** | A text banner with the URL. Not usable. | `renderUrl()` is a placeholder; third-party pages generally can't be framed | The player opens the URL in a top-level window (reusing `url/window-manager.ts`), with A/B reload as on the host. |
 
 Admin must show these limits when someone assigns slides or a URL to a tier 1 player ("This player can only show a still of each slide"), rather than letting it fail quietly.
@@ -211,7 +218,7 @@ For 1080p60 browser graphics into a switcher:
 | Box | Verdict |
 |---|---|
 | Raspberry Pi 4 | Simple lower thirds and stills only; heavy packages (scorebug, news ticker) drop frames |
-| **Raspberry Pi 5** | The cheap tier 1/2 player. Dual micro-HDMI, so it can serve as a key/fill box. Linux arm64 build needed for tier 2. |
+| **Raspberry Pi 5** | The cheap tier 1/2 player. Dual micro-HDMI, so it can serve as a key/fill box. Linux arm64 build needed for tier 2. Tier 2 runs the full app (§9 Q4), so expect dropped frames on intense graphics: fine for lower thirds, stills and the prompter, not for heavy animated packages at 1080p59.94. |
 | **Intel N100-class mini PC** | The show-critical player: solid 60 fps, room for NDI later. Linux x64 build. |
 | Smart TV browser, spare laptop | Fine as tier 1 confidence or lobby outputs |
 
@@ -226,9 +233,11 @@ For 1080p60 browser graphics into a switcher:
 | **0: Prerequisites** | Move slide thumbnails out of broadcast state; debounce the WS client count; add the simulated-player load script | 24 simulated players hold a session for 30 minutes with under 100 ms state latency |
 | **1: Tier 1 players** | `/player/` shell, pairing and device tokens, `?player=1` role, output tickets, `players` state, output selector entries, Health dashboard rows, prompter and package output claims | A Pi 5 on the LAN and a laptop over Tailscale are paired, assigned L3, a package and the prompter, survive a host restart and a player reboot without operator action, and show correct online/offline state |
 | **2: Matte and key/fill** | `bg=matte` across every render surface; Admin pairing of a fill/key output pair on one box | An ATEM keys a lower third from a single dual-HDMI box with clean edges on soft shadows |
-| **3: Tier 2 Player mode** | `--player` launch mode; local window managers driven by host assignment; live slides and URL on players; HDMI mode reporting; confidence screenshots | Live slides with animations and a third-party URL run on a remote player at 1080p59.94 for a 2-hour soak |
+| **3: Tier 2 Player mode** | `--player` launch mode (full app, §9 Q4); local window managers driven by host assignment; URL content on players; HDMI mode reporting; confidence screenshots. No Google sign-in on players (§9 Q2) | A third-party URL and an animated package run on a remote N100 player at 1080p59.94 for a 2-hour soak; the same on a Pi 5 is measured and the frame rate recorded, not required to pass |
 | **4: Headless host** | `--headless`; offscreen Slides; Linux x64 (and arm64) in CI | A host on a Linux server with no monitors drives 4 players for a full rehearsal |
 | **5: Sync and devices** | Synchronised takes (§3.9); slice subscriptions (§3.6); the device protocol for non-browser outputs (§6) | Three players take one cue within one frame of each other on a LAN |
+| **6: Sign-in and live Slides on players** | Per-player sign-in (§9 Q2), then live Google Slides on tier 2 players following the host's `slideIndex` | A tier 2 player signed in to its own Google session shows a deck with animations and stays in step with the host for a 2-hour soak |
+| **Later: Main/backup hosts** | Not scheduled; see §9 Q5 for the proposed approach | Designed in its own spec first |
 
 Each phase carries the repo's standing rules: tests first, and an Electron characterization test (`tests/setup/electron-mock.ts`) for any `src/main/**` file that imports Electron.
 
@@ -248,6 +257,9 @@ The existing third-party prompter forward (`src/main/prompter/forward.ts`, `POST
 - [ ] Assignment, reassignment and unassignment take effect in under 250 ms on a LAN, with no blank frame on reassignment.
 - [ ] A player that reboots or loses network resumes its assigned content on reconnect with no operator action.
 - [ ] A revoked player is disconnected immediately and can't reconnect.
+- [ ] A player that loses its host holds its last frame with no on-screen warning; with the per-output "black after N s" setting on, it goes to black after N s. Both recover to current state on reconnect.
+- [ ] A tier 1 box with `?id=lectern` paired to host A, then to host B, appears as `lectern` on both, and a profile exported from A with `player:lectern:0` assignments works on B once the box is paired there.
+- [ ] Pairing a second box with an id that's already paired is refused unless the operator picks Replace, which revokes the old token.
 - [ ] A player over Tailscale works without any change to the IP allowlist.
 - [ ] Assigning slides or a URL to a tier 1 player shows the fidelity warning from §3.8.
 - [ ] The simulated 24-player load holds for 30 minutes with no growth in server memory beyond 10%.
@@ -258,13 +270,17 @@ The existing third-party prompter forward (`src/main/prompter/forward.ts`, `POST
 - NDI or SRT output from the host (spec 24 covers NDI for camera mode; video-over-IP outputs are a separate decision).
 - Genlock, or frame-accurate sync between separate boxes.
 - Audio on players.
-- Players running their own content without a host (offline fallback). A player that loses its host holds its last frame, or goes to black after a configurable timeout. It doesn't take over.
+- Players running their own content without a host (offline fallback). A player that loses its host holds its last frame by default, or goes to black after a configurable timeout (§3.4). It doesn't take over.
 - Replacing the Director.
 
-## 9. Open questions
+## 9. Decisions (answered by Tom, 2026-11-28)
 
-1. **Last frame on disconnect:** if a player loses its host mid-show, should it hold the last frame (safe for a lower-third-free program feed) or go to black after N seconds (safe for a keyed graphic that is now stale)? A per-output setting, but which default?
-2. **Google session on tier 2 players:** sign in on each player through a remote admin view of its slides window, or restrict players to link-shared decks? Pushing the host's cookies to players is ruled out.
-3. **Player naming across venues:** should `playerId` be scoped per host, or global so the same box keeps its identity when it moves to a different host?
-4. **Tier 2 packaging on the Pi:** the full Electron app in player mode, or a cut-down build without the server, admin and Companion surfaces?
-5. **Main and backup hosts:** can one player pair with more than one host (a main and a backup host) and follow whichever is primary? This fits the existing primary/backup fan-out but doubles the pairing model.
+1. **Last frame on disconnect: hold the last frame.** This is the default; going to black after N seconds is a per-output option. Detail in §3.4.
+2. **Google session on players: sign-in will be needed, but not in the MVP.** Phases 0–3 have no Google sign-in on players. Slides on players are the host-side snapshot (§3.8). Per-player sign-in and live Slides are phase 6. The approach to sign-in (a remote admin view of the player's slides window, or something else) is decided when phase 6 is specced. Pushing the host's cookies to players stays ruled out.
+3. **Player identity stays with the hardware, not the server.** `playerId` is generated and kept by the device and is the same on every host; tokens are per host. Detail in §3.3 and §3.4.
+4. **Tier 2 is the full app in player mode.** Frame rates on a Pi 5 won't be great for intense graphics; the N100-class box is the recommendation for those (§4). A cut-down build is a possible later optimisation, not planned.
+5. **Main and backup hosts: open, deferred out of phases 0–6.** Proposed approach, to be designed in its own spec:
+   - A player can hold tokens for two hosts and keeps a socket open to both, so it's always hydrated from each.
+   - It shows exactly one, the **active** host. Switching is **manual by default**: the operator presses "Make active" on the backup host (or a Companion button), and the backup tells its players to follow it. This mirrors the existing A/B slide-window swap, which is also an operator decision.
+   - An optional automatic mode switches only after the active host has missed heartbeats for N seconds *and* the other host is healthy. It's off by default, because two hosts that can't see each other could both decide they're active (split brain).
+   - Assignments come from each host's own show profile, so both hosts need the same profile loaded. Keeping them in sync is part of that spec.
