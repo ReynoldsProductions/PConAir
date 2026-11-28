@@ -39,12 +39,12 @@ The model is **one brain, many screens**. That is different from the Director (`
 |---|---|---|
 | What runs on the box | Any browser in kiosk mode, pointed at `http://<host>/player/` | The PConAir app itself, launched with `--player <host>` |
 | Install | None beyond a kiosk browser | The full PConAir build for that platform, launched in player mode (decision §9 Q4) |
-| Can show | L3, stills, packages, prompter, slides (as a snapshot, see §3.8) | Everything, including live Google Slides and arbitrary URLs |
+| Can show | L3, stills, packages, prompter; Slides, URLs and WebRTC sources as streamed video (§3.12) | The same, plus URLs rendered locally at full frame rate |
 | Reports | Frame rate, viewport, connection quality | Plus HDMI mode, refresh rate, temperature, screenshots for a confidence view |
 | Outputs per box | One (the browser window) | One per attached display (dual-HDMI boxes give two) |
 | Good for | Confidence monitors, lobby screens, prompters, smart TVs, a spare laptop | Program feeds into the switcher, key/fill pairs |
 
-Tier 1 is the MVP: it serves most outputs with almost no new code on the device side. Tier 2 exists because two content types cannot run as a render page (§3.8).
+Tier 1 is the MVP: it serves most outputs with almost no new code on the device side. Streamed video (§3.12) lets tier 1 show Slides and URLs too, so tier 2 is for what a browser tab can't do: two outputs from one box for key/fill, HDMI mode control and reporting, and rendering a URL locally at 1080p59.94 instead of receiving it as compressed video.
 
 ### 3.2 The `/player/` shell (tier 1)
 
@@ -179,10 +179,10 @@ Add `matte` to `RenderBg`. The page renders as normal on a transparent backgroun
 | Content | On a tier 1 player today | Why | Tier 2 behavior |
 |---|---|---|---|
 | L3, stills, packages, prompter | Full fidelity | Native render pages | Same pages, top-level window |
-| **Slides** | A 1280-px snapshot of the current slide: no animations, no embedded video, soft at 1080p | `renderSlides()` shows `thumbnailCurrent`, captured with `capturePage()` and resized to 1280 (`src/main/slides/window-manager.ts:186`) | The player runs its own slides window (reusing `slides/window-manager.ts`) and follows the host's `slideIndex`. It needs its own Google session, so this waits for phase 6 (§9 Q2). Until then, players show slides as the snapshot, which uses only the host's existing session. |
-| **URL** | A text banner with the URL. Not usable. | `renderUrl()` is a placeholder; third-party pages generally can't be framed | The player opens the URL in a top-level window (reusing `url/window-manager.ts`), with A/B reload as on the host. |
+| **Slides** | A 1280-px snapshot of the current slide (no animations, no embedded video, soft at 1080p) until phase 2, then streamed video from the host (§3.12) | `renderSlides()` shows `thumbnailCurrent`, captured with `capturePage()` and resized to 1280 (`src/main/slides/window-manager.ts:186`) | Streamed video from the host, as tier 1. Players never sign in to Google (§9 Q2). |
+| **URL** | A text banner with the URL until phase 2, then streamed video from the host (§3.12) | `renderUrl()` is a placeholder; third-party pages generally can't be framed | Either streamed from the host (required if the page needs a login, which only the host holds) or opened in a local top-level window (reusing `url/window-manager.ts`) for full frame rate, with A/B reload as on the host. |
 
-Admin must show these limits when someone assigns slides or a URL to a tier 1 player ("This player can only show a still of each slide"), rather than letting it fail quietly.
+Until phase 2 lands, Admin must show these limits when someone assigns slides or a URL to a tier 1 player ("This player can only show a still of each slide"), rather than letting it fail quietly.
 
 ### 3.9 Synchronised takes (later phase)
 
@@ -201,7 +201,7 @@ To run the host "on a server", PConAir has to start with no local displays:
 - Slides mode still needs a host-side browser for the Google session, deck navigation and thumbnails. On Linux that means running under Xvfb (or Electron's offscreen mode), with Slides windows rendering offscreen. Spec 24's OSR decision (Candidate A) is directly relevant.
 - Platform: releases currently target macOS arm64 and Windows x64. A Linux x64 build exists locally (`out/PConAir-linux-x64`). A headless host needs Linux x64 added to CI, and tier 2 on a Raspberry Pi needs Linux arm64.
 
-Headless mode is its own phase (§5, phase 4). Players are useful before it exists, because a Mac mini host gains outputs from day one.
+Headless mode is its own phase (§5, phase 5). Players are useful before it exists, because a Mac mini host gains outputs from day one.
 
 ### 3.11 Security summary
 
@@ -210,6 +210,41 @@ Headless mode is its own phase (§5, phase 4). Players are useful before it exis
 - **The player socket carries no content.** A stolen device token lets an attacker see what's assigned to that player and nothing else. It can't drive anything.
 - **Existing exposure to be aware of, not fixed here:** `?graphics=1` is unauthenticated and receives full AppState, which includes the prompter script and any staged content. That's acceptable on a closed LAN. On a host reachable over a VPN, anyone on that VPN can read it. Slice subscriptions (§3.6) are the natural place to narrow it later.
 - **Through the Cloudflare tunnel:** cookie-less roles are refused today for tunnel traffic (`viaTunnel` in `verifyClient`). Device tokens make it safe to allow `?player=1` and ticketed render sockets through the tunnel. Default it to **off** and require an admin setting, since a public hostname changes the threat model in spec 08 §1.
+
+### 3.12 Streamed video sources (WebRTC)
+
+Some content can't be drawn from state on the player: Google Slides and logged-in URLs need a browser session, and an external camera or screen share isn't PConAir content at all. These reach players as **WebRTC video**. Decided 2026-11-28 over NDI because:
+
+- **One login.** Only the host signs in to Google or to a third-party site. Players receive pixels, so no box anywhere holds a session (§9 Q2).
+- **No licensing.** WebRTC is built into Chromium, so Electron and every kiosk browser already have it. NDI HX encoding needs the paid Advanced SDK.
+- **Works across networks.** It's designed for NAT and the internet, it's always encrypted (DTLS-SRTP), and it adapts its bitrate to the link. NDI across sites needs NDI Bridge.
+- **Plays on tier 1.** A `<video>` element in the `/player/` shell plays it, so there's no decoder hardware.
+- **Any VDO.Ninja link is a source.** That's free interop with something already in use, and a fallback in a pinch.
+
+**Given up: alpha.** Streamed video is opaque. That's accepted, because keyed graphics never go through this path: L3, packages and stills are drawn from state on the player and keep `bg=matte` and key/fill (§3.7). The other cost is delay, about 100–300 ms, which is fine for slides, URLs and remote video, and is the second reason graphics stay on state.
+
+**Two kinds of stream source:**
+
+1. **External WebRTC source (VDO.Ninja).** The operator saves a VDO.Ninja *view* link as a named source in Admin, for example the self-hosted instance on .22 or `vdo.ninja`. Assigning it sends `assign { kind: 'webrtc-link', url }`, and the shell loads the link in its iframe with `allow="autoplay"`, adding `&cleanoutput&noaudio` if they're absent. VDO.Ninja handles the connection itself, peer to peer, so PConAir adds no media code for this. Local display outputs on the host can show the same sources. Rules:
+   - Only origins on an Admin allowlist are accepted (default: the self-hosted VDO.Ninja origin and `vdo.ninja`), because the player otherwise loads whatever URL a show file contains.
+   - Audio is off (§8: audio on players is out of scope).
+   - The fidelity is whatever the sender sends. Admin shows the measured resolution and frame rate the player reports.
+2. **Host stream (Slides and URL).** The host captures its own Slides or URL window as a video track: `desktopCapturer` on a desktop host, or offscreen `paint` frames drawn to a canvas and `canvas.captureStream()` on a headless host (phase 5). The track is set to `contentHint = 'detail'` with `degradationPreference = 'maintain-resolution'`, so under congestion it drops frames rather than blurring text. Each slides instance (A and B) is one stream; every player assigned to it receives the same stream.
+   - **Fan-out:** sending directly to each player means one encode per player, which is fine for about 3. Beyond that the host runs **mediasoup**, a Node relay (SFU), inside its existing server, so there's one encode per stream and mediasoup forwards it to N players.
+   - **Connection setup** goes over the player's existing `?player=1` socket (`rtc_offer`, `rtc_answer`, `rtc_ice`); there's no separate signalling server.
+   - **NAT:** on the LAN and over Tailscale, players connect directly. Across the open internet a TURN relay is needed; the homelab's existing coturn instances serve.
+   - **Assignment:** `assign { kind: 'stream', streamId }`. The shell plays it full-viewport in a muted, autoplaying `<video>`, with the same swap-without-a-blank-frame rule as §3.2.
+
+**Bandwidth (estimates, to be measured in phase 2):**
+
+| On screen | Rough bitrate at 1080p |
+|---|---|
+| A static slide | Under 100 kbps |
+| Slide changes and builds | Spikes of 2–4 Mbps for about a second |
+| Embedded video in a slide, at 30 fps | 3–6 Mbps while it plays |
+| For comparison: NDI full at 1080p60 | About 125 Mbps, constant |
+
+The default cap is 6 Mbps per stream, configurable in Admin. When phase 2 lands, the measured figures (from `chrome://webrtc-internals` on a Pi 5 player, on the LAN and over Tailscale) replace this table.
 
 ## 4. Hardware guidance (non-normative)
 
@@ -232,20 +267,20 @@ For 1080p60 browser graphics into a switcher:
 |---|---|---|
 | **0: Prerequisites** | Move slide thumbnails out of broadcast state; debounce the WS client count; add the simulated-player load script | 24 simulated players hold a session for 30 minutes with under 100 ms state latency |
 | **1: Tier 1 players** | `/player/` shell, pairing and device tokens, `?player=1` role, output tickets, `players` state, output selector entries, Health dashboard rows, prompter and package output claims | A Pi 5 on the LAN and a laptop over Tailscale are paired, assigned L3, a package and the prompter, survive a host restart and a player reboot without operator action, and show correct online/offline state |
-| **2: Matte and key/fill** | `bg=matte` across every render surface; Admin pairing of a fill/key output pair on one box | An ATEM keys a lower third from a single dual-HDMI box with clean edges on soft shadows |
-| **3: Tier 2 Player mode** | `--player` launch mode (full app, §9 Q4); local window managers driven by host assignment; URL content on players; HDMI mode reporting; confidence screenshots. No Google sign-in on players (§9 Q2) | A third-party URL and an animated package run on a remote N100 player at 1080p59.94 for a 2-hour soak; the same on a Pi 5 is measured and the frame rate recorded, not required to pass |
-| **4: Headless host** | `--headless`; offscreen Slides; Linux x64 (and arm64) in CI | A host on a Linux server with no monitors drives 4 players for a full rehearsal |
-| **5: Sync and devices** | Synchronised takes (§3.9); slice subscriptions (§3.6); the device protocol for non-browser outputs (§6) | Three players take one cue within one frame of each other on a LAN |
-| **6: Sign-in and live Slides on players** | Per-player sign-in (§9 Q2), then live Google Slides on tier 2 players following the host's `slideIndex` | A tier 2 player signed in to its own Google session shows a deck with animations and stays in step with the host for a 2-hour soak |
+| **2: Streamed video (WebRTC)** | §3.12. First, external WebRTC sources: the VDO.Ninja link source, origin allowlist, the shell's stream playback. Then host streams: Slides and URL capture, mediasoup fan-out, connection setup over the player socket | A VDO.Ninja link and the host's Slides play full screen on a Pi 5 player on the LAN and over Tailscale; a deck with builds and an embedded video runs for 30 minutes; bitrate, delay and dropped frames are measured and written into §3.12 |
+| **3: Matte and key/fill** | `bg=matte` across every render surface; Admin pairing of a fill/key output pair on one box | An ATEM keys a lower third from a single dual-HDMI box with clean edges on soft shadows |
+| **4: Tier 2 Player mode** | `--player` launch mode (full app, §9 Q4); local window managers driven by host assignment; local URL rendering on players; HDMI mode reporting; confidence screenshots | A third-party URL and an animated package run on a remote N100 player at 1080p59.94 for a 2-hour soak; the same on a Pi 5 is measured and the frame rate recorded, not required to pass |
+| **5: Headless host** | `--headless`; offscreen Slides and URL windows, with host streams from offscreen frames (§3.12); Linux x64 (and arm64) in CI | A host on a Linux server with no monitors drives 4 players for a full rehearsal |
+| **6: Sync and devices** | Synchronised takes (§3.9); slice subscriptions (§3.6); the device protocol for non-browser outputs (§6) | Three players take one cue within one frame of each other on a LAN |
 | **Later: Main/backup hosts** | Not scheduled; see §9 Q5 for the proposed approach | Designed in its own spec first |
 
 Each phase carries the repo's standing rules: tests first, and an Electron characterization test (`tests/setup/electron-mock.ts`) for any `src/main/**` file that imports Electron.
 
-## 6. Non-browser output devices (phase 5, outline only)
+## 6. Non-browser output devices (phase 6, outline only)
 
 The same pairing and token model should admit devices that aren't browsers: a 20×4 character LCD cue box on an ESP32, a Stream Deck strip, an LED-matrix ticker. They pair the same way (show a code on their own display), connect as `?player=1` with `tier: 'device'`, and receive a small, typed state slice instead of a URL.
 
-The blocker is **prompter position**. Position today is in pixels of whichever display is reading it, so the same `offset` lands on different words at different font sizes, margins or `?font=` overrides. A device with no browser layout can't turn pixels into text. Fix: one designated **reference display** (the talent's main prompter) reports the character index under the reading marker about 4 times a second, and the host broadcasts `{ charIndex, charsPerSec }` for devices to interpolate. Specify this properly before phase 5.
+The blocker is **prompter position**. Position today is in pixels of whichever display is reading it, so the same `offset` lands on different words at different font sizes, margins or `?font=` overrides. A device with no browser layout can't turn pixels into text. Fix: one designated **reference display** (the talent's main prompter) reports the character index under the reading marker about 4 times a second, and the host broadcasts `{ charIndex, charsPerSec }` for devices to interpolate. Specify this properly before phase 6. (The first piece, the reading position report, is PR #87.)
 
 The existing third-party prompter forward (`src/main/prompter/forward.ts`, `POST /api/state` with `scrolling`/`speed`/`font_size`/`script`) stays as it is for simple external prompter boxes. It's one-way and unauthenticated, and isn't the model for network players.
 
@@ -267,7 +302,8 @@ The existing third-party prompter forward (`src/main/prompter/forward.ts`, `POST
 
 ## 8. Out of scope
 
-- NDI or SRT output from the host (spec 24 covers NDI for camera mode; video-over-IP outputs are a separate decision).
+- NDI or SRT output from the host or players (spec 24 covers NDI for camera mode). WebRTC is the video path for players (§3.12); NDI output from a tier 2 player, for switchers that take NDI, is a possible later addition.
+- Alpha in streamed video (§3.12).
 - Genlock, or frame-accurate sync between separate boxes.
 - Audio on players.
 - Players running their own content without a host (offline fallback). A player that loses its host holds its last frame by default, or goes to black after a configurable timeout (§3.4). It doesn't take over.
@@ -276,10 +312,10 @@ The existing third-party prompter forward (`src/main/prompter/forward.ts`, `POST
 ## 9. Decisions (answered by Tom, 2026-11-28)
 
 1. **Last frame on disconnect: hold the last frame.** This is the default; going to black after N seconds is a per-output option. Detail in §3.4.
-2. **Google session on players: sign-in will be needed, but not in the MVP.** Phases 0–3 have no Google sign-in on players. Slides on players are the host-side snapshot (§3.8). Per-player sign-in and live Slides are phase 6. The approach to sign-in (a remote admin view of the player's slides window, or something else) is decided when phase 6 is specced. Pushing the host's cookies to players stays ruled out.
+2. **Google session on players: none, ever.** Only the host signs in. Slides and logged-in URLs reach players as WebRTC video from the host (§3.12, phase 2); until then, slides are the snapshot. This replaces the earlier plan of a sign-in per player, which would have meant a login, 2FA and session expiry on every box. Pushing the host's cookies to players stays ruled out.
 3. **Player identity stays with the hardware, not the server.** `playerId` is generated and kept by the device and is the same on every host; tokens are per host. Detail in §3.3 and §3.4.
 4. **Tier 2 is the full app in player mode.** Frame rates on a Pi 5 won't be great for intense graphics; the N100-class box is the recommendation for those (§4). A cut-down build is a possible later optimisation, not planned.
-5. **Main and backup hosts: open, deferred out of phases 0–6.** Proposed approach, to be designed in its own spec:
+5. **Main and backup hosts: open, not scheduled in phases 0–6.** Proposed approach, to be designed in its own spec:
    - A player can hold tokens for two hosts and keeps a socket open to both, so it's always hydrated from each.
    - It shows exactly one, the **active** host. Switching is **manual by default**: the operator presses "Make active" on the backup host (or a Companion button), and the backup tells its players to follow it. This mirrors the existing A/B slide-window swap, which is also an operator decision.
    - An optional automatic mode switches only after the active host has missed heartbeats for N seconds *and* the other host is healthy. It's off by default, because two hosts that can't see each other could both decide they're active (split brain).
