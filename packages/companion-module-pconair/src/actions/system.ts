@@ -3,7 +3,7 @@ import { type ActionDeps, makeGscAction, parsed, parsedNum, parsedChoice, simple
 
 const MODES = ['slides', 'url', 'media-library', 'idle'] as const
 const RENDER_CONTENT = ['slides', 'l3', 'stills', 'url'] as const
-const RENDER_BG = ['transparent', 'black', 'white', 'chroma', 'opaque'] as const
+const RENDER_BG = ['transparent', 'black', 'white', 'chroma', 'opaque', 'matte'] as const
 const STAGETIMER_POSITIONS = ['bottom-left', 'bottom-right', 'top-left', 'top-right'] as const
 
 export function buildSystemActions(deps: ActionDeps): Record<string, CompanionActionDefinition> {
@@ -71,6 +71,7 @@ export function buildSystemActions(deps: ActionDeps): Record<string, CompanionAc
             { id: 'white', label: 'White (luma key)' },
             { id: 'chroma', label: 'Chroma' },
             { id: 'opaque', label: 'Opaque' },
+            { id: 'matte', label: 'Matte (key signal)' },
           ],
         },
         { type: 'textinput', id: 'chroma_color', label: 'Chroma color (hex, chroma mode only)', default: '#00b140', useVariables: true },

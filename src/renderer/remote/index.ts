@@ -878,7 +878,7 @@ function wirePackagesPage(): void {
 // ---- Per-page output controls (software output path) ----
 
 interface RenderOutput {
-  bg: 'transparent' | 'black' | 'white' | 'chroma' | 'opaque';
+  bg: 'transparent' | 'black' | 'white' | 'chroma' | 'opaque' | 'matte';
   chromaColor: string;
   claimedOutput: string | null;
 }
@@ -920,6 +920,7 @@ function wireOutputCards(): void {
           <option value="white">White (luma)</option>
           <option value="chroma">Chroma color</option>
           <option value="opaque">Opaque</option>
+          <option value="matte">Matte (key signal)</option>
         </select>
         <input id="out-chroma-${type}" type="color" value="#00b140" style="width:44px;height:36px;border:1px solid var(--border);border-radius:6px;background:var(--surface);" />
         <button id="out-copy-${type}" class="small-btn">Copy OBS URL</button>

@@ -26,7 +26,7 @@ It is the successor to [Google Slides Controller](https://github.com/TomsFaire/g
 **Show-safety and operations:**
 - Operator/admin PIN split, session lockout and rate limiting, IP allowlist, security headers
 - Show Lock (freeze admin changes mid-show) and a Panic toggle (blank everything)
-- Keyed output for every render page: transparent, luma black/white, chroma or opaque
+- Keyed output for every render page: transparent, luma black/white, chroma, opaque or matte (alpha as white-on-black key signal)
 - Primary/backup mode: a primary machine fans every command out to backup machines
 - **Director:** one app controlling several PConAir machines ("offices")
 - Show profiles: presets, cues, themes and settings as a portable zip with backups and restore

@@ -344,6 +344,7 @@ export function buildFeedbacks(getApp: GetAppState, isConnected: () => boolean):
             { id: 'white', label: 'White' },
             { id: 'chroma', label: 'Chroma' },
             { id: 'opaque', label: 'Opaque' },
+            { id: 'matte', label: 'Matte (key signal)' },
           ],
         },
       ],
