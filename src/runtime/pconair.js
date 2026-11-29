@@ -290,11 +290,11 @@ window.PConAir = (function () {
          `delivered` while it still subscribes and renders normally — a
          preview must be genuinely live, just never counted as an output. */
       if (param('preview') === '1') qs += '&preview=1';
-      /* Spec 25 §3.5: a page framed by the /player/ shell is handed an output
-         ticket in its own URL; it rides on every socket (reconnects included)
-         so a player on a VPN is admitted without widening the allowlist. */
+      /* Spec 25: a network player's shell appends an output ticket to the
+         render URL; forward it so this socket doesn't need the IP allowlist.
+         Only render sockets accept one. */
       var ticket = param('ticket');
-      if (ticket) qs += '&ticket=' + encodeURIComponent(ticket);
+      if (ticket && role !== 'control') qs += '&ticket=' + encodeURIComponent(ticket);
       return proto + window.location.host + '/ws' + qs;
     }
 

@@ -179,3 +179,25 @@ export interface AdminPairBody {
 export function makePlayersState(): PlayersState {
   return {};
 }
+
+// ---- Player HTTP session (spec 25 §3.5, IP allowlist) ----
+// When the admin enables the IP allowlist, a player on a VPN still needs to
+// load its render pages over HTTP. After pairing (and on every boot), the
+// shell exchanges its device token for an HttpOnly, SameSite=Strict session
+// cookie:
+//   POST PLAYER_SESSION_PATH  with header PLAYER_SESSION_TOKEN_HEADER: <token>, no body
+//   → 200 PlayerSessionResponse + Set-Cookie PLAYER_SESSION_COOKIE; 401 bad token; 429 rate-limited
+// The cookie lets read-only GETs of render content past the allowlist
+// (render pages, prompter page, package renders and their assets, theme CSS,
+// logos, media downloads, slide thumbnails, /graphics, /vendor). Nothing
+// operator, admin or control. Revoking the player ends the session at once.
+// `GET /player/…` and the pairing endpoints are exempt without a cookie.
+export const PLAYER_SESSION_PATH = '/api/players/session';
+export const PLAYER_SESSION_TOKEN_HEADER = 'x-pconair-player-token';
+export const PLAYER_SESSION_COOKIE = 'pconair_player_session';
+export const PLAYER_SESSION_TTL_MS = 12 * 60 * 60_000;
+
+export interface PlayerSessionResponse {
+  playerId: string;
+  expiresAt: number;
+}

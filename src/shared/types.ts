@@ -552,7 +552,10 @@ export type ErrorCode =
   | 'AUTH_REQUIRED'
   | 'RATE_LIMITED'
   | 'FORBIDDEN'
-  | 'FILE_TOO_LARGE';
+  | 'FILE_TOO_LARGE'
+  // Spec 25 pairing (src/main/players/pairing.ts)
+  | 'PLAYER_ID_TAKEN'
+  | 'PAIRING_CODE_INVALID';
 
 // ---- Package output presence (spec 16) ----
 // Tracks which render/control pages are actually connected to a package's
