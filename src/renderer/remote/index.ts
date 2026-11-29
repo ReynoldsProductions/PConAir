@@ -8,6 +8,7 @@ import type { PrompterState } from '../../shared/types';
 import { makePrompterState } from '../../shared/types';
 import { renderPrompterControls, wirePrompterControls } from '../shared/prompter-controls';
 import { fillOutputSelect } from '../shared/player-outputs';
+import { mountWebrtcSourcesCard, updateWebrtcCardState } from '../shared/webrtc-sources-card';
 import type { PlayersState } from '../../shared/players';
 
 // ── Theme ────────────────────────────────────────────────────────────────────
@@ -927,6 +928,7 @@ let livePackageOutputs: Record<string, Record<string, string>> = {};
 let livePrompterClaim: string | null = null;
 
 function updateClaimState(payload: Record<string, unknown>): void {
+  updateWebrtcCardState(payload);
   if ('players' in payload) livePlayers = (payload.players as PlayersState | undefined) ?? {};
   if ('packageOutputs' in payload) {
     livePackageOutputs = (payload.packageOutputs as Record<string, Record<string, string>> | undefined) ?? {};
@@ -1667,6 +1669,7 @@ wirePrompterPage();
 void mountGoogleAuth();
 mountPrompterControls();
 wireOutputCards();
+mountWebrtcSourcesCard(document.getElementById('page-urls') as HTMLElement);
 wireQrAndTunnel();
 void refreshStillsData();
 void refreshPackages();

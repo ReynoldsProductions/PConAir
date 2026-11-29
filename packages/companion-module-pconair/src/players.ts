@@ -33,3 +33,8 @@ export function playerVariableValues(players: Players): CompanionVariableValues 
 export function playerIdsSnapshot(players: Players): string {
   return JSON.stringify(Object.values(players).map((p) => [p.id, p.name]))
 }
+
+/** Changes only when the WebRTC source dropdown would. */
+export function webrtcSourcesSnapshot(sources: PcoState['webrtcSources']): string {
+  return JSON.stringify((sources ?? []).map((x) => [x.id, x.name]))
+}

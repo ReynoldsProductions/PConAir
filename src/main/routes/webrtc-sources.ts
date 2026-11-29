@@ -13,7 +13,7 @@ import { Router, type Request, type Response } from 'express';
 import type { AuthManager } from '../auth';
 import type { StateStore } from '../state';
 import { requireAdmin, requireOperator } from './middleware';
-import { claimOutput } from '../players/claims';
+import { claimWebrtcSource } from '../players/webrtc-claim';
 import { checkWebrtcUrl, type WebrtcSource } from '../../shared/webrtc-sources';
 import { WebrtcSourceValidationError, type WebrtcSourcesStore } from '../webrtc-sources';
 
@@ -71,21 +71,9 @@ export function createWebrtcSourcesRouter(d: WebrtcSourcesRouterDeps): Router {
     const source = d.sources.findById(id);
     if (!source) return notFound(res, id);
     const raw = (req.body as { output?: unknown } | undefined)?.output;
-    const releasing = raw === undefined || raw === null || raw === '';
-    if (!releasing) {
-      if (typeof raw !== 'string' || !raw.startsWith('player:')) {
-        res.status(400).json({ error: { code: 'INVALID_MODE', message: 'WebRTC sources can only be assigned to player outputs (player:<id>:<n>)' } });
-        return;
-      }
-      const check = checkWebrtcUrl(source.url, allowedOrigins());
-      if (!check.ok) {
-        res.status(400).json({ error: { code: 'WEBRTC_ORIGIN_NOT_ALLOWED', message: check.message } });
-        return;
-      }
-    }
-    const outcome = claimOutput(d.store, { kind: 'source', sourceId: id }, raw);
+    const outcome = claimWebrtcSource(d.store, id, raw);
     if (!outcome.ok) {
-      res.status(400).json({ error: { code: 'INVALID_MODE', message: outcome.message } });
+      res.status(outcome.status).json({ error: { code: outcome.code, message: outcome.message } });
       return;
     }
     res.json({ sourceOutputs: d.store.getState().sourceOutputs, warning: outcome.warning, replaced: outcome.replaced });

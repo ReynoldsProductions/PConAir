@@ -7,6 +7,7 @@ import { buildL3Actions } from './l3.js'
 import { buildStillsActions } from './stills.js'
 import { buildGraphicsActions } from './graphics.js'
 import { buildSystemActions } from './system.js'
+import { buildWebrtcActions } from './webrtc.js'
 
 export type { ActionDeps, SendAction, GscPost, Log } from './helpers.js'
 
@@ -25,5 +26,6 @@ export function buildActions(deps: ActionDeps): Record<string, CompanionActionDe
     ...buildStillsActions(deps),
     ...buildGraphicsActions(deps),
     ...buildSystemActions(deps),
+    ...buildWebrtcActions(deps),
   }
 }

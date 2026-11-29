@@ -17,7 +17,7 @@ import { VARIABLE_DEFINITIONS, stateToVariables } from './variables.js'
 import { buildActions } from './actions.js'
 import { buildFeedbacks } from './feedbacks.js'
 import { buildPresets } from './presets.js'
-import { playerVariableDefinitions, playerVariableValues, playerIdsSnapshot } from './players.js'
+import { playerVariableDefinitions, playerVariableValues, playerIdsSnapshot, webrtcSourcesSnapshot } from './players.js'
 import { buildPackageDefinitions, parsePackageList, type PackageInfo } from './packages.js'
 import type { PkgState } from './pkg-engine.js'
 import upgradeScripts from './upgrades.js'
@@ -61,6 +61,7 @@ class PcOnAirInstance extends InstanceBase<Config> {
   private scriptDocsRefreshTimer: NodeJS.Timeout | null = null
   private tileLayout: TileLayout = DEFAULT_TILE_LAYOUT
   private playersSnapshot = ''
+  private webrtcSnapshot = ''
 
   async init(config: Config): Promise<void> {
     this.tileLayout = tileLayoutFrom(config)
@@ -102,6 +103,7 @@ class PcOnAirInstance extends InstanceBase<Config> {
     // names and scores sit on the buttons until the new host sends a snapshot.
     this.state = {}
     this.playersSnapshot = ''
+    this.webrtcSnapshot = ''
     this.pkgStates.clear()
     // The text grid's size decides which tile variables and presets exist.
     this.tileLayout = tileLayoutFrom(config)
@@ -258,8 +260,10 @@ class PcOnAirInstance extends InstanceBase<Config> {
         this.state = replace ? patch : { ...this.state, ...patch }
         // Player variables/feedback choices are dynamic: re-register when the set changes.
         const playersSnapshot = playerIdsSnapshot(this.state.players ?? {})
-        if (playersSnapshot !== this.playersSnapshot) {
+        const webrtcSnapshot = webrtcSourcesSnapshot(this.state.webrtcSources)
+        if (playersSnapshot !== this.playersSnapshot || webrtcSnapshot !== this.webrtcSnapshot) {
           this.playersSnapshot = playersSnapshot
+          this.webrtcSnapshot = webrtcSnapshot
           this.registerDefinitions()
         }
         this.pushAllVariables()

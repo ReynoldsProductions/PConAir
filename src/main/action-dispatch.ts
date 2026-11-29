@@ -14,6 +14,7 @@ import type { DocFetchResult } from './prompter/doc-source';
 import type { ScriptDocsStore } from './prompter/script-docs';
 import { slideNextOp, slidePrevOp, slideGotoOp, slideReloadOp, slideLoadOp, slideOfflineModeOp } from './services/slide-ops';
 import { urlLoadOp, urlReloadOp, setDisplayTargetOp } from './services/url-ops';
+import { claimWebrtcSource } from './players/webrtc-claim';
 import { fanOutSlideCommand } from './services/backup-fanout';
 import type { AppSettings } from './app-settings';
 import { stillsTakeOp, stillsClearOp } from './media-library/stills-ops';
@@ -833,6 +834,18 @@ export function createActionDispatcher(deps: {
         const nextLowerThirds: LowerThirdsState = { ...lowerThirds, [side]: { ...existing, visible: false } };
         store.setState({ graphics: { ...store.getState().graphics, lowerThirds: nextLowerThirds } });
         return { ok: true, body: { graphics: { lowerThirds: nextLowerThirds } } };
+      }
+      // Spec 25 §3.12: send a saved WebRTC source (id or name) to a player output; blank output releases.
+      case 'webrtc_source_to_output': {
+        const ref = str(p.source);
+        const sources = store.getState().webrtcSources;
+        const source = ref ? (sources.find((x) => x.id === ref) ?? sources.find((x) => x.name === ref)) : undefined;
+        if (!source) {
+          return { ok: false, status: 400, error: { code: 'ITEM_NOT_FOUND', message: `No saved WebRTC source matches '${ref ?? ''}'.` } };
+        }
+        const outcome = claimWebrtcSource(store, source.id, str(p.output));
+        if (!outcome.ok) return { ok: false, status: outcome.status, error: { code: outcome.code, message: outcome.message } };
+        return { ok: true, body: { sourceOutputs: store.getState().sourceOutputs, replaced: outcome.replaced } };
       }
       default:
         return {
