@@ -75,7 +75,11 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
   // GSC-compat flat fields are merged alongside the AppState fields.
   router.get('/status', (_req: Request, res: Response) => {
     const state = store.getState();
-    res.json({ ...state, ...gscStatusFields(state, getBackupSettings?.()) });
+    // Player addresses are operator-visible only (spec 25 §3.3); this route is unauthenticated.
+    const players = Object.fromEntries(
+      Object.entries(state.players).map(([id, p]) => [id, { ...p, address: '' }])
+    );
+    res.json({ ...state, players, ...gscStatusFields(state, getBackupSettings?.()) });
   });
 
   router.get('/debug/logs', adminGuard, (_req: Request, res: Response) => {

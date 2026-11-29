@@ -132,7 +132,7 @@ export type HostMsg =
     }
   | { type: 'heartbeat_ack'; seq: number; serverNow: number }
   /** Flash name + output index full-screen, for "which box is this?". */
-  | { type: 'identify'; seconds: number }
+  | { type: 'identify'; seconds: number; name?: string }
   | { type: 'reload'; index: number }
   | { type: 'revoked' };
 

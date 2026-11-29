@@ -62,6 +62,8 @@ interface FetchCall { url: string; init?: any }
 interface Booted {
   win: any; doc: Document; clock: FakeClock; calls: FetchCall[];
   pairResponses: any[]; statusResponses: any[];
+  /** Statuses for POST /api/players/session; empty = 200. An Error = network failure. */
+  sessionResponses: Array<number | Error>;
   shell: any;
   sock(): FakeSocket;
   flush(): Promise<void>;
@@ -85,8 +87,14 @@ function boot(query = '?id=lectern', opts: { stored?: Record<string, string> } =
   const calls: FetchCall[] = [];
   const pairResponses: any[] = [];
   const statusResponses: any[] = [];
+  const sessionResponses: Array<number | Error> = [];
   const fetchFake = async (url: string, init?: any) => {
     calls.push({ url, init });
+    if (url === '/api/players/session') {
+      const st = sessionResponses.length ? sessionResponses.shift()! : 200;
+      if (st instanceof Error) throw st;
+      return { ok: st >= 200 && st < 300, status: st, json: async () => ({ playerId: 'lectern', expiresAt: 0 }) };
+    }
     const q = url.includes('/pair/request') ? pairResponses : statusResponses;
     const next = q.shift();
     if (!next) throw new Error('no response queued for ' + url);
@@ -100,9 +108,9 @@ function boot(query = '?id=lectern', opts: { stored?: Record<string, string> } =
     raf: clock.raf, now: clock.now,
   });
   const b: Booted = {
-    win, doc: win.document, clock, calls, pairResponses, statusResponses, shell,
+    win, doc: win.document, clock, calls, pairResponses, statusResponses, sessionResponses, shell,
     sock: () => FakeSocket.all[FakeSocket.all.length - 1],
-    flush: async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); },
+    flush: async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); },
     frames: () => Array.from(win.document.querySelectorAll('iframe')) as HTMLIFrameElement[],
     visible: () => (Array.from(win.document.querySelectorAll('iframe')) as HTMLIFrameElement[]).find((f) => f.dataset.state === 'live'),
   };
@@ -121,7 +129,7 @@ function ready(b: Booted, frame: HTMLIFrameElement) {
 /** Boot paired: token stored, socket open, hello sent. */
 async function bootPaired(query = '?id=lectern') {
   const b = boot(query, { stored: { 'pconair.player.token.lectern': 'tok123' } });
-  b.shell.start();
+  b.shell.start(); await b.flush();
   b.sock().open();
   return b;
 }
@@ -204,22 +212,22 @@ describe('pairing', () => {
     expect(b.win.localStorage.getItem('pconair.player.token.player-7')).toBe('tk');
     const b2 = boot('', { stored: {
       'pconair.player.token.player-7': 'tk', 'pconair.player.lastId': 'player-7' } });
-    b2.shell.start();
+    b2.shell.start(); await b2.flush();
     expect(b2.sock().protocols).toEqual(['pconair-player', 'tok.tk']);
-    expect(b2.calls).toHaveLength(0);
+    expect(b2.calls.map((c) => c.url)).toEqual(['/api/players/session']);
   });
 
-  it('falls back to the cookie when localStorage is empty', () => {
+  it('falls back to the cookie when localStorage is empty', async () => {
     const b = boot();
     b.win.document.cookie = 'pconair_player_token_lectern=from-cookie';
-    b.shell.start();
+    b.shell.start(); await b.flush();
     expect(b.sock().protocols[1]).toBe('tok.from-cookie');
   });
 
-  it('skips pairing when a token is stored', () => {
+  it('skips pairing when a token is stored', async () => {
     const b = boot('?id=lectern', { stored: { 'pconair.player.token.lectern': 'tok' } });
-    b.shell.start();
-    expect(b.calls).toHaveLength(0);
+    b.shell.start(); await b.flush();
+    expect(b.calls.map((c) => c.url)).toEqual(['/api/players/session']);
     expect(FakeSocket.all).toHaveLength(1);
   });
 });
@@ -421,7 +429,7 @@ describe('idle looks', () => {
   it('?idle=code requests and shows a fresh pairing code', async () => {
     const b = boot('?id=lectern&idle=code', { stored: { 'pconair.player.token.lectern': 't' } });
     b.pairResponses.push({ code: '999000', requestId: 'r', playerId: 'lectern', expiresAt: 0 });
-    b.shell.start(); b.sock().open(); await b.flush();
+    b.shell.start(); await b.flush(); b.sock().open(); await b.flush();
     expect(b.doc.getElementById('idle')!.textContent).toContain('999000');
   });
 });
@@ -493,7 +501,7 @@ describe('lost connection', () => {
       const n = FakeSocket.all.length;
       b.sock().drop();
       let waited = 0;
-      while (FakeSocket.all.length === n && waited < 20000) { b.clock.advance(100); waited += 100; }
+      while (FakeSocket.all.length === n && waited < 20000) { b.clock.advance(100); await b.flush(); waited += 100; }
       gaps.push(waited);
     }
     expect(gaps[0]).toBeLessThanOrEqual(1000);
@@ -505,11 +513,11 @@ describe('lost connection', () => {
 
   it('resets backoff after a successful open', async () => {
     const b = await liveWithFrame();
-    for (let i = 0; i < 4; i++) { b.sock().drop(); b.clock.advance(6000); }
+    for (let i = 0; i < 4; i++) { b.sock().drop(); b.clock.advance(6000); await b.flush(); }
     b.sock().open();
     const n = FakeSocket.all.length;
     b.sock().drop();
-    b.clock.advance(1100);
+    b.clock.advance(1100); await b.flush();
     expect(FakeSocket.all.length).toBe(n + 1);
   });
 
@@ -521,7 +529,7 @@ describe('lost connection', () => {
     expect(cover.hidden).toBe(true);
     b.clock.advance(200);
     expect(cover.hidden).toBe(false);
-    b.clock.advance(1000); // reconnect attempts keep failing; cover must stay
+    b.clock.advance(1000); await b.flush(); // reconnect attempts keep failing; cover must stay
     b.sock().open();
     expect(cover.hidden).toBe(true);
   });
@@ -534,11 +542,54 @@ describe('lost connection', () => {
 
   it('does not cache assignments: the replayed assign after reconnect drives content', async () => {
     const b = await liveWithFrame();
-    b.sock().drop(); b.clock.advance(6000);
+    b.sock().drop(); b.clock.advance(6000); await b.flush();
     b.sock().open();
     expect(b.frames()).toHaveLength(1); // nothing re-requested by the shell itself
     b.sock().host({ type: 'assign', index: 0, url: '/render/stills' });
     expect(b.frames()).toHaveLength(2);
+  });
+});
+
+describe('player session', () => {
+  it('exchanges the token for the session cookie before opening the socket', async () => {
+    const b = boot('?id=lectern', { stored: { 'pconair.player.token.lectern': 'tok' } });
+    b.shell.start();
+    expect(FakeSocket.all).toHaveLength(0);
+    await b.flush();
+    const call = b.calls[0];
+    expect(call.url).toBe('/api/players/session');
+    expect(call.init.method).toBe('POST');
+    expect(call.init.headers['x-pconair-player-token']).toBe('tok');
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it('a 401 means the token is dead: clear it and go back to pairing', async () => {
+    const b = boot('?id=lectern', { stored: { 'pconair.player.token.lectern': 'tok' } });
+    b.sessionResponses.push(401);
+    b.pairResponses.push({ code: '222222', requestId: 'r2', playerId: 'lectern', expiresAt: 0 });
+    b.shell.start(); await b.flush();
+    expect(FakeSocket.all).toHaveLength(0);
+    expect(b.win.localStorage.getItem('pconair.player.token.lectern')).toBeNull();
+    expect(b.calls.some((c) => c.url.includes('/pair/request'))).toBe(true);
+    expect(b.doc.getElementById('pair-code')!.textContent).toBe('222222');
+  });
+
+  it('a network failure or 5xx retries with backoff and keeps the token', async () => {
+    const b = boot('?id=lectern', { stored: { 'pconair.player.token.lectern': 'tok' } });
+    b.sessionResponses.push(new Error('down'), 503);
+    b.shell.start(); await b.flush();
+    expect(FakeSocket.all).toHaveLength(0);
+    b.clock.advance(1000); await b.flush();
+    expect(FakeSocket.all).toHaveLength(0);
+    b.clock.advance(5000); await b.flush();
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(b.win.localStorage.getItem('pconair.player.token.lectern')).toBe('tok');
+  });
+
+  it('identify shows the name the host sends', async () => {
+    const b = await bootPaired();
+    b.sock().host({ type: 'identify', seconds: 3, name: 'Lectern left' });
+    expect(b.doc.getElementById('identify')!.textContent).toContain('Lectern left');
   });
 });
 

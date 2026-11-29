@@ -455,7 +455,8 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
       const c = conns.get(playerId);
       if (!c?.helloed) return;
       const s = Number.isFinite(seconds) ? Math.min(IDENTIFY_MAX_S, Math.max(1, Math.round(seconds))) : IDENTIFY_DEFAULT_S;
-      send(c, { type: 'identify', seconds: s });
+      const name = registry.get(playerId)?.name;
+      send(c, name ? { type: 'identify', seconds: s, name } : { type: 'identify', seconds: s });
     },
     reload(playerId, index) {
       const c = conns.get(playerId);

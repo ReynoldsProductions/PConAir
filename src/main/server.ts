@@ -36,6 +36,7 @@ import { createReadingTracker, parseReadingMessage } from './prompter/reading';
 import { createMemoryPlayerPersistence, createPlayerRegistry, type PlayerRegistryPersistence } from './players/registry';
 import { createOutputTicketStore } from './players/tickets';
 import { createPlayerHub } from './players/hub';
+import { createGetPlayerAssignments, watchPlayerAssignments } from './players/assignments';
 import { createPairingService } from './players/pairing';
 import { extractPlayerToken, selectSubprotocol } from './players/tokens';
 import type { GetPlayerAssignments } from './players/types';
@@ -391,14 +392,19 @@ export function createServer(deps: ServerDeps) {
     store,
     registry: playerRegistry,
     tickets: outputTickets,
-    // Integration point: src/main/players/assignments.ts supplies this.
-    getAssignments: deps.getPlayerAssignments ?? (() => []),
+    // Replay-on-connect source: every player output's current assignment.
+    getAssignments: deps.getPlayerAssignments ?? createGetPlayerAssignments(store),
     onPlayerKicked: (playerId) => {
       playerSessions.revokePlayer(playerId);
       for (const ws of ticketedSockets.get(playerId) ?? []) ws.close(4003, 'player revoked');
       ticketedSockets.delete(playerId);
     },
   });
+  // Push assignment changes (claims, bg changes) to connected players.
+  // An injected source (tests, tier 2 host modes) manages its own pushes.
+  const unwatchPlayerAssignments = deps.getPlayerAssignments
+    ? () => {}
+    : watchPlayerAssignments(store, playerHub);
   const pairing = createPairingService({
     registry: playerRegistry,
     onPaired: (record, info) => {
@@ -1015,6 +1021,7 @@ export function createServer(deps: ServerDeps) {
 
   function close(): Promise<void> {
     serverClosed = true;
+    unwatchPlayerAssignments();
     if (clientCountTimer) {
       clearTimeout(clientCountTimer);
       clientCountTimer = null;
@@ -1037,7 +1044,7 @@ export function createServer(deps: ServerDeps) {
     listen,
     close,
     transportEngine,
-    /** Spec 25: the integrator hands `players.hub` to src/main/players/assignments.ts. */
+    /** Spec 25 players: hub (wired to assignments.ts above), registry, tickets, pairing, sessions. */
     players: { hub: playerHub, registry: playerRegistry, tickets: outputTickets, pairing, sessions: playerSessions },
   };
 }

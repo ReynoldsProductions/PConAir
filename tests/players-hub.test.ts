@@ -388,8 +388,8 @@ describe('player hub', () => {
     hub.identify('lectern', Number.NaN);
     hub.reload('lectern', 0);
     expect(ws.of('identify')).toEqual([
-      { type: 'identify', seconds: 60 },
-      { type: 'identify', seconds: 5 },
+      { type: 'identify', seconds: 60, name: 'Lectern' },
+      { type: 'identify', seconds: 5, name: 'Lectern' },
     ]);
     expect(ws.of('reload')).toEqual([{ type: 'reload', index: 0 }]);
   });

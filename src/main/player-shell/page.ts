@@ -18,6 +18,7 @@
  *   ?lost=black&lostAfter=N  go black N s after the host connection is lost
  *                            (default: hold the last frame forever)
  */
+import { PLAYER_HEARTBEAT_MS, PLAYER_SESSION_PATH, PLAYER_SESSION_TOKEN_HEADER } from '../../shared/players';
 
 const PLAYER_CSS = String.raw`
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; cursor: none; }
@@ -59,6 +60,9 @@ const PLAYER_SCRIPT = String.raw`
   var COOKIE_LASTID = 'pconair_player_lastid';
   var COOKIE_PATH = '/player/';
   var OUTPUT = 0;
+  var SESSION_PATH = '__SESSION_PATH__';
+  var SESSION_HEADER = '__SESSION_HEADER__';
+  var SESSION_REFRESH_MS = 6 * 60 * 60 * 1000;
 
   function create(env) {
     var win = env.win;
@@ -101,6 +105,7 @@ const PLAYER_SCRIPT = String.raw`
     var live = null;           // { el, url, key }
     var pending = null;        // { el, url, key, timer }
     var frameTimes = [];       // rAF timestamps within the rolling window
+    var sessionTimer = null;   // periodic session-cookie refresh
 
     // ---- storage: localStorage first, cookie as a fallback -------------
     function lsGet(k) { try { return win.localStorage.getItem(k); } catch (e) { return null; } }
@@ -231,9 +236,44 @@ const PLAYER_SCRIPT = String.raw`
       return (loc.protocol === 'https:' ? 'wss://' : 'ws://') + loc.host + '/ws?player=1';
     }
 
+    // Exchange the device token for the player session cookie before every
+    // socket open. The cookie lets the framed render pages (and their assets)
+    // past the IP allowlist; a 401 here is the only reliable "this token is
+    // dead" signal (a refused WebSocket looks the same as a host that's down),
+    // so it sends the box back to pairing.
+    function startSession() {
+      var headers = {};
+      headers[SESSION_HEADER] = token;
+      return env.fetch(SESSION_PATH, { method: 'POST', headers: headers, credentials: 'same-origin' })
+        .then(function (r) { return r.status; });
+    }
+
+    function scheduleSessionRefresh() {
+      if (sessionTimer) env.clearInterval(sessionTimer);
+      sessionTimer = env.setInterval(function () {
+        if (!token || stopped) return;
+        startSession().then(function (status) { if (status === 401) onRevoked(); }, function () { /* retried next interval or on reconnect */ });
+      }, SESSION_REFRESH_MS);
+    }
+
     function connect() {
       if (stopped) return;
       clearTimer(reconnectTimer); reconnectTimer = null;
+      var forToken = token;
+      startSession().then(function (status) {
+        if (stopped || token !== forToken) return;
+        if (status === 401) { onRevoked(); return; }
+        if (status < 200 || status >= 300) { scheduleReconnect(); return; }
+        scheduleSessionRefresh();
+        openSocket();
+      }, function () {
+        if (stopped || token !== forToken) return;
+        scheduleReconnect();
+      });
+    }
+
+    function openSocket() {
+      if (stopped) return;
       var sock;
       try {
         sock = new env.WebSocket(wsUrl(), ['pconair-player', 'tok.' + token]);
@@ -406,7 +446,7 @@ const PLAYER_SCRIPT = String.raw`
     function onIdentify(msg) {
       var secs = Math.max(1, Math.min(60, Number(msg.seconds) || 5));
       els.identify.textContent = '';
-      var a = doc.createElement('div'); a.className = 'id'; a.textContent = playerId || '';
+      var a = doc.createElement('div'); a.className = 'id'; a.textContent = (typeof msg.name === 'string' && msg.name) ? msg.name : (playerId || '');
       var b = doc.createElement('div'); b.className = 'out'; b.textContent = 'Output ' + OUTPUT;
       els.identify.appendChild(a); els.identify.appendChild(b);
       els.identify.hidden = false;
@@ -428,6 +468,7 @@ const PLAYER_SCRIPT = String.raw`
       stopHeartbeat();
       var old = ws; ws = null;
       if (old) { try { old.close(); } catch (e) { /* closing */ } }
+      if (sessionTimer) { env.clearInterval(sessionTimer); sessionTimer = null; }
       if (playerId) clearToken(playerId);
       token = null;
       els.cover.hidden = true;
@@ -492,7 +533,7 @@ export const PLAYER_PAGE_HTML = `<!DOCTYPE html>
 </div>
 <div id="identify" hidden></div>
 <div id="cover" hidden></div>
-<script>${PLAYER_SCRIPT.replace('__HEARTBEAT_MS__', '2000')}</script>
+<script>${PLAYER_SCRIPT.replace('__HEARTBEAT_MS__', String(PLAYER_HEARTBEAT_MS)).replace('__SESSION_PATH__', PLAYER_SESSION_PATH).replace('__SESSION_HEADER__', PLAYER_SESSION_TOKEN_HEADER)}</script>
 </body>
 </html>`;
 
