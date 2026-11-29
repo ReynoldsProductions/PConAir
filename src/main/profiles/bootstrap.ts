@@ -5,6 +5,7 @@ import path from 'path';
 import type { UrlPreset } from '../../shared/types';
 import type { ScriptDoc } from '../prompter/script-docs';
 import type { ProfilePaths } from './paths';
+import { validateOutputClaims } from './output-claims';
 import { getProfilePaths, profileFilePath, profileRuntimeStatePath } from './paths';
 import type {
   ActiveProfileMarker,
@@ -227,8 +228,12 @@ export function loadProfile(paths: ProfilePaths, id: string): ShowProfile | null
   const raw = readJsonFile<unknown>(profileFilePath(paths, id));
   const p = tryParseShowProfile(raw);
   if (!p) return null;
+  const claims = p.outputClaims === undefined ? null : validateOutputClaims(p.outputClaims);
+  const { outputClaims: _drop, ...rest } = p;
   return {
-    ...p,
+    ...rest,
+    // A malformed claims block (hand-edited file) is dropped, not fatal.
+    ...(claims?.ok ? { outputClaims: claims.value } : {}),
     // Migration hazard: a profile saved before this field existed has no
     // `scriptDocs` key. Default to `[]` here rather than in
     // `tryParseShowProfile`, so an old profile still validates.
@@ -426,6 +431,7 @@ export function patchShowProfile(existing: ShowProfile, patch: Partial<ShowProfi
     adminPinHash: existing.adminPinHash,
     urlPresets: patch.urlPresets ?? existing.urlPresets,
     scriptDocs: patch.scriptDocs ?? existing.scriptDocs,
+    outputClaims: patch.outputClaims ?? existing.outputClaims,
     backgroundPresets: patch.backgroundPresets ?? existing.backgroundPresets,
     companionSettings: patch.companionSettings
       ? { ...existing.companionSettings, ...patch.companionSettings }

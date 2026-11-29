@@ -5,7 +5,7 @@
  */
 
 import type { PlayersState } from '../../shared/players';
-import { formatPlayerOutputId } from '../../shared/players';
+import { formatPlayerOutputId, parsePlayerOutputId } from '../../shared/players';
 
 export interface OutputOption {
   value: string;
@@ -31,6 +31,17 @@ export function playerOutputOptions(players: PlayersState | null | undefined): O
 }
 
 /**
+ * Label for a current value with no matching option. A `player:<id>:<n>` claim
+ * restored from a show profile can name a box that isn't paired on this host yet
+ * (spec 25 §3.4); it stays assigned and shows as "lectern (not paired)".
+ */
+export function unpairedLabel(value: string): string {
+  const addr = parsePlayerOutputId(value);
+  if (!addr) return value;
+  return `${addr.playerId}${addr.outputIndex === 0 ? '' : ` output ${addr.outputIndex}`} (not paired)`;
+}
+
+/**
  * Rebuild a select with Unassigned + every player output. A current value that
  * isn't a player output (a display id or 'obs') is kept as its own option so
  * showing state never drops it.
@@ -50,7 +61,7 @@ export function fillOutputSelect(
     select.appendChild(el);
   };
   add('', 'Unassigned');
-  if (current && !options.some((o) => o.value === current)) add(current, current);
+  if (current && !options.some((o) => o.value === current)) add(current, unpairedLabel(current), Boolean(parsePlayerOutputId(current)));
   for (const o of options) add(o.value, o.label, o.offline);
   select.value = current ?? '';
 }

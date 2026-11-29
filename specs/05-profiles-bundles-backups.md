@@ -26,6 +26,7 @@ A profile is a complete, self-contained configuration set. It includes:
 - **Display preference** — which physical display is designated for Program output
 - **Companion settings** — connection host and port for Bitfocus Companion
 - **WAN tunneling settings** — provider (ngrok) and authentication token
+- **Output claims** (spec 25) — which output each content type, the prompter and each package render is sent to (display id, `obs`, or `player:<playerId>:<n>`), plus each render type's key/fill settings (`bg`, `chromaColor`). Stored by `playerId`; never device tokens, token hashes, sessions or the paired-player list (those live in app settings). See §2.3.
 - **App preferences** — stacking toggle default, session duration, IP allowlist, admin lockdown flag
 
 **Multiple profiles**: The app supports many profiles (e.g., "Morning Show", "Evening News", "Event A"). One profile is **active** at a time. Switching profiles requires an app restart or graceful reload.
@@ -74,8 +75,27 @@ interface ShowProfile {
   // Still Store and themes (included in bundle; separate persistence for large assets)
   stillStoreIncluded: boolean;    // True if still-store data is bundled with profile
   themesIncluded: boolean;        // True if custom themes are bundled
+
+  // Spec 25 output claims (optional: absent in profiles written before spec 25)
+  outputClaims?: OutputClaimsProfile;
 }
 ```
+
+### 2.3 Output claims (spec 25)
+
+```typescript
+interface OutputClaimsProfile {
+  render: Partial<Record<'slides'|'l3'|'stills'|'url', { claimedOutput: string | null; bg: RenderBg; chromaColor: string }>>;
+  prompter: string | null;
+  packages: Record<string /*packageId*/, Record<string /*renderId*/, string>>;
+}
+```
+
+- **Saved on change**, like URL presets and script docs: any change to a claim, `bg` or `chromaColor` rewrites the active profile (no automatic-backup entry, so frequent claim edits don't rotate real backups out of the 5-slot window).
+- **Restored at boot** of the active profile (activating, importing or restoring a backup all restart the app, so boot is the single restore point). Profiles with no `outputClaims` leave runtime values untouched.
+- **Unpaired players are kept.** A restored `player:<id>:<n>` claim is not checked against the paired-player list (the live claim endpoint still is). It becomes active the moment a box with that id is paired on this host, via the hub's replay-on-connect. The output selector shows it as "lectern (not paired)" and Health lists it under the players table as waiting for pairing. Display ids absent on this host are stored verbatim, as the live endpoint does today (nothing is shown on them).
+- **Import validation** (bundle import and `PATCH /api/profiles/:id`): value shapes follow the live endpoints (well-formed `player:<id>:<n>`, known render types, valid `bg`, `#rrggbb` chroma), but pairing status is not checked. Malformed claims reject the import with the list of errors. A hand-edited malformed block on disk is dropped on load.
+- **Credentials are never included** in profiles, export bundles or backups. `tests/profile-output-claims.test.ts` greps exported and backup JSON for device-credential fields.
 
 ### 2.2 TypeScript Interface: UrlPreset
 
