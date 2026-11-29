@@ -94,7 +94,13 @@ export const PLAYER_HEARTBEAT_MS = 2000;
 export const PLAYER_DEGRADED_RTT_MS = 500;
 export const PLAYER_DEGRADED_MISSED_HEARTBEATS = 2;
 export const PLAYER_OFFLINE_MS = 10_000;
-/** Output tickets (§3.5): single-purpose, bound to player + URL, short-lived. */
+/**
+ * Output tickets (§3.5): minted per assignment, bound to the player and the assigned URL,
+ * accepted by verifyClient in place of the IP allowlist for that page's own render socket.
+ * Valid while that assignment is current and the player is still paired (so the page's
+ * automatic reconnects keep working), and invalidated on reassignment or revoke. This TTL
+ * caps a ticket that was never used to open a socket.
+ */
 export const OUTPUT_TICKET_TTL_MS = 60_000;
 
 export type PlayerHelloOutput = Omit<PlayerOutput, 'showing' | 'fps'>;
