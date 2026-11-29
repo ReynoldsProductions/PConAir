@@ -27,6 +27,11 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 2
+    # @companion-module/base 2.x breaks the module's 1.x API (manifest apiVersion,
+    # typecheck). Hold it on 1.x until the module is ported; majors need a human.
+    ignore:
+      - dependency-name: "@companion-module/base"
+        update-types: ["version-update:semver-major"]
     labels:
       - dependencies
 
