@@ -3,6 +3,7 @@ import type { StateStore } from '../state';
 import type { ABInstance } from '../../shared/types';
 import { scheduleFullscreenChrome } from '../fullscreen-chrome';
 import { hideCursorOnLoad } from '../output-cursor';
+import { createSlideThumbnailStore } from './thumbnail-store';
 
 interface SlidesWindowConfig {
   store: StateStore;
@@ -50,6 +51,8 @@ const PRESENTER_DOM_PROBE = `
 
 export function createSlidesWindowManager(config: SlidesWindowConfig) {
   const { store, getDisplayPreference } = config;
+  /** Host-side thumbnail bytes; AppState only carries their revisions. */
+  const thumbnails = createSlideThumbnailStore();
   let windowA: BrowserWindow | null = null;
   let windowB: BrowserWindow | null = null;
   let notesWindow: BrowserWindow | null = null;
@@ -169,8 +172,9 @@ export function createSlidesWindowManager(config: SlidesWindowConfig) {
     if (notes !== s.slides.notes) {
       patch.notes = notes;
     }
-    if (info.nextThumb !== undefined && info.nextThumb !== s.slides.thumbnailNext) {
-      patch.thumbnailNext = info.nextThumb;
+    if (info.nextThumb !== undefined) {
+      const rev = thumbnails.set('next', info.nextThumb);
+      if (rev !== null) patch.thumbnailNextRev = rev;
     }
     if (Object.keys(patch).length > 0) {
       store.setState({ slides: { ...s.slides, ...patch } });
@@ -187,9 +191,10 @@ export function createSlidesWindowManager(config: SlidesWindowConfig) {
       // 1280 wide: high enough for /render/slides as an OBS source, small enough to broadcast.
       const resized = image.resize({ width: 1280 });
       const dataUrl = resized.toDataURL();
+      const rev = thumbnails.set('current', dataUrl);
       const latest = store.getState();
-      if (latest.slides && latest.slides.thumbnailCurrent !== dataUrl) {
-        store.setState({ slides: { ...latest.slides, thumbnailCurrent: dataUrl } });
+      if (rev !== null && latest.slides) {
+        store.setState({ slides: { ...latest.slides, thumbnailCurrentRev: rev } });
       }
     } catch {
       /* capture is best-effort */
@@ -415,7 +420,7 @@ export function createSlidesWindowManager(config: SlidesWindowConfig) {
   return {
     initialize, loadDeck, navigateToSlide, showInstance,
     getNotesWindowBounds, destroy, openGoogleAuthWindow, getGoogleAuthState,
-    getActiveWindow,
+    getActiveWindow, thumbnails,
     scrollNotesUp, scrollNotesDown, zoomInNotes, zoomOutNotes,
   };
 }

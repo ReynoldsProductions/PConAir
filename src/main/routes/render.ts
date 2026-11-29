@@ -215,8 +215,9 @@ function renderPageHtml(type: RenderContentType): string {
 
   function renderSlides() {
     var slides = state.slides;
-    var thumb = slides && slides.thumbnailCurrent;
-    var key = 'slides:' + (slides ? slides.slideIndex + ':' + (thumb ? thumb.length : 0) : '');
+    var rev = (slides && slides.thumbnailCurrentRev) || 0;
+    var thumb = rev ? '/api/slides/thumbnail/current?rev=' + rev : null;
+    var key = 'slides:' + (slides ? slides.slideIndex + ':' + rev : '');
     if (key === lastKey) return;
     lastKey = key;
     if (!thumb) { stage.innerHTML = ''; return; }

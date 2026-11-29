@@ -91,11 +91,33 @@ export function createSlidesRouter(store: StateStore, auth: AuthManager, deps: S
   });
 
   router.get('/thumbnails', (_req: Request, res: Response) => {
-    const slides = store.getState().slides;
+    // Legacy compat: images no longer live in state, read them from the host store.
     res.json({
-      current: slides?.thumbnailCurrent ?? null,
-      next: slides?.thumbnailNext ?? null,
+      current: windowManager?.thumbnails.legacy('current') ?? null,
+      next: windowManager?.thumbnails.legacy('next') ?? null,
     });
+  });
+
+  // Thumbnail bytes (spec 25 §3.6). Unauthenticated like the other read paths
+  // that render pages use (IP allowlist applies); ?rev=N is a cache-buster only.
+  router.get('/thumbnail/:which', (req: Request, res: Response) => {
+    const which = req.params.which;
+    if (which !== 'current' && which !== 'next') {
+      res.status(404).json({ error: 'Unknown thumbnail' });
+      return;
+    }
+    const t = windowManager?.thumbnails.get(which);
+    if (!t) {
+      res.status(204).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    if (t.kind === 'redirect') {
+      res.redirect(302, t.url);
+      return;
+    }
+    res.setHeader('ETag', `"${which}-${t.rev}"`);
+    res.type(t.mime).send(t.data);
   });
 
   router.post('/offline-mode', opGuard, (req: Request, res: Response) => {

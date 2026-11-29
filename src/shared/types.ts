@@ -37,9 +37,14 @@ export interface SlidesState {
   notes: string;
   /** Google's presenter-notes popup is open (capture source). */
   notesOpen: boolean;
-  /** Current/next slide preview images as data URLs (null until captured). */
-  thumbnailCurrent: string | null;
-  thumbnailNext: string | null;
+  /**
+   * Revision counters for the current/next slide preview images (0 = none captured).
+   * The images themselves are NOT in state (they would be re-broadcast to every
+   * socket on each slide change); they live host-side and are fetched from
+   * GET /api/slides/thumbnail/current|next?rev=N. A rev change means "refetch".
+   */
+  thumbnailCurrentRev: number;
+  thumbnailNextRev: number;
   /** Offline mode toggle (cache-warm plumbing; Google blocks true offline presenting). */
   offlineMode: boolean;
   cacheWarmed: boolean;
@@ -57,8 +62,8 @@ export function makeSlidesState(
     backupLoaded: false,
     notes: '',
     notesOpen: false,
-    thumbnailCurrent: null,
-    thumbnailNext: null,
+    thumbnailCurrentRev: 0,
+    thumbnailNextRev: 0,
     offlineMode: false,
     cacheWarmed: false,
     contentKind: 'slides',
