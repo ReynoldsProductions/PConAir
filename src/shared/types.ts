@@ -1,5 +1,6 @@
 // AppState — the single source of truth for all runtime state.
 // Matches specs/02-api-state-contract.md §1.1
+import type { PlayersState } from './players';
 
 export type Mode = 'slides' | 'url' | 'media-library' | 'camera' | 'idle';
 export type ABInstance = 'A' | 'B';
@@ -518,6 +519,8 @@ export interface AppState {
   stageTimer: StageTimerState;
   prompter: PrompterState;
   prompterReading: PrompterReadingState;
+  /** Paired network players (spec 25), keyed by device-owned playerId. */
+  players: PlayersState;
   graphics: GraphicsState;
   camera: CameraState;
 }
