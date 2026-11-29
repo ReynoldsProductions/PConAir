@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { CameraOutputMode } from '../shared/types';
+import { parsePairedPlayerRecords, type PairedPlayerRecord } from './players/registry';
 
 /**
  * App-level settings that must be known before the Express server starts
@@ -60,6 +61,14 @@ export interface AppSettings {
   cameraOutputDisplayId: string | null;
   /** NDI sender source name ("PConAir — <ROOM> <ROLE>", spec 24 Decisions item 2). */
   cameraNdiSourceName: string;
+  /**
+   * Spec 25 §3.4: paired network players. Token hashes only, never tokens.
+   * Lives here, not in the show profile, so an exported profile carries no
+   * device credentials. Never returned by GET /api/app-settings.
+   */
+  players: PairedPlayerRecord[];
+  /** Spec 25 §3.11: accept `?player=1` and ticketed render sockets through the Cloudflare tunnel. Default off. */
+  allowPlayersViaTunnel: boolean;
 }
 
 export interface DirectorOffice {
@@ -102,6 +111,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = Object.freeze({
   cameraOutputMode: 'ndi',
   cameraOutputDisplayId: null,
   cameraNdiSourceName: '',
+  players: [],
+  allowPlayersViaTunnel: false,
 });
 
 export function appSettingsPath(userDataDir: string): string {
@@ -218,6 +229,8 @@ export function loadAppSettings(filePath: string): AppSettings {
     cameraOutputDisplayId: strOrNull(obj.cameraOutputDisplayId),
     cameraNdiSourceName:
       typeof obj.cameraNdiSourceName === 'string' ? obj.cameraNdiSourceName : DEFAULT_APP_SETTINGS.cameraNdiSourceName,
+    players: parsePairedPlayerRecords(obj.players),
+    allowPlayersViaTunnel: obj.allowPlayersViaTunnel === true,
   };
 }
 
@@ -245,6 +258,9 @@ export function saveAppSettings(filePath: string, patch: AppSettingsPatch): AppS
     cameraOutputMode: isValidCameraOutputMode(patch.cameraOutputMode)
       ? patch.cameraOutputMode
       : current.cameraOutputMode,
+    players: Array.isArray(patch.players) ? parsePairedPlayerRecords(patch.players) : current.players,
+    allowPlayersViaTunnel:
+      typeof patch.allowPlayersViaTunnel === 'boolean' ? patch.allowPlayersViaTunnel : current.allowPlayersViaTunnel,
   };
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp`;

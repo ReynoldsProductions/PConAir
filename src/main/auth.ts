@@ -18,7 +18,7 @@ export interface AuthConfig {
 }
 
 interface IpAuthState {
-  /** Timestamps of failed PIN attempts within the sliding window. */
+  /** Timestamps of failed attempts within the sliding window. */
   failureTimes: number[];
   lockedUntil: number | null;
 }
@@ -41,50 +41,89 @@ function pruneFailures(rec: IpAuthState, now: number, windowMs: number): void {
   rec.failureTimes = rec.failureTimes.filter((t) => t > cutoff);
 }
 
-export function createAuthManager(config: AuthConfig) {
-  const { operatorHash, adminHash } = resolvePinHashes(config);
-  const windowMs = config.failureWindowMs;
+export interface FailureLimiterConfig {
+  maxFailures: number;
+  /** Sliding window for counting failures (ms). */
+  windowMs: number;
+  lockoutMs: number;
+  /** Injectable clock for tests. */
+  now?: () => number;
+}
 
-  const sessions = new Map<string, Session>();
-  const ipAuth = new Map<string, IpAuthState>();
+/**
+ * The PIN limiter: `maxFailures` within `windowMs` locks a key (an address)
+ * out for `lockoutMs`. Exported so other unauthenticated surfaces (spec 25
+ * pairing) can run their own instance without sharing the PIN lockout bucket.
+ */
+export function createFailureLimiter(config: FailureLimiterConfig) {
+  const now = config.now ?? Date.now;
+  const recs = new Map<string, IpAuthState>();
 
-  function getIpRec(ip: string): IpAuthState {
-    let rec = ipAuth.get(ip);
-    if (!rec) {
-      rec = { failureTimes: [], lockedUntil: null };
-      ipAuth.set(ip, rec);
-    }
-    return rec;
-  }
-
-  function isLockedOut(ip: string): boolean {
-    const rec = ipAuth.get(ip);
+  function isLockedOut(key: string): boolean {
+    const rec = recs.get(key);
     if (!rec || rec.lockedUntil === null) return false;
-    if (Date.now() < rec.lockedUntil) return true;
-    rec.lockedUntil = null;
-    rec.failureTimes = [];
+    if (now() < rec.lockedUntil) return true;
+    recs.delete(key);
     return false;
   }
 
-  function recordFailure(ip: string): void {
-    const now = Date.now();
-    const rec = getIpRec(ip);
-    if (rec.lockedUntil !== null && now < rec.lockedUntil) return;
-
-    pruneFailures(rec, now, windowMs);
-    rec.failureTimes.push(now);
-    pruneFailures(rec, now, windowMs);
-
+  function recordFailure(key: string): void {
+    const t = now();
+    let rec = recs.get(key);
+    if (!rec) {
+      rec = { failureTimes: [], lockedUntil: null };
+      recs.set(key, rec);
+    }
+    if (rec.lockedUntil !== null && t < rec.lockedUntil) return;
+    pruneFailures(rec, t, config.windowMs);
+    rec.failureTimes.push(t);
     if (rec.failureTimes.length >= config.maxFailures) {
-      rec.lockedUntil = now + config.lockoutMs;
+      rec.lockedUntil = t + config.lockoutMs;
       rec.failureTimes = [];
     }
-    ipAuth.set(ip, rec);
   }
 
-  function recordSuccess(ip: string): void {
-    ipAuth.delete(ip);
+  function recordSuccess(key: string): void {
+    recs.delete(key);
   }
+
+  function getRemaining(key: string): number {
+    if (isLockedOut(key)) return 0;
+    const rec = recs.get(key);
+    if (!rec) return config.maxFailures;
+    pruneFailures(rec, now(), config.windowMs);
+    return Math.max(0, config.maxFailures - rec.failureTimes.length);
+  }
+
+  function getRetryAfterSeconds(key: string): number | null {
+    const rec = recs.get(key);
+    if (!rec?.lockedUntil) return null;
+    return Math.max(0, Math.ceil((rec.lockedUntil - now()) / 1000));
+  }
+
+  function getResetUnix(key: string): number | null {
+    const rec = recs.get(key);
+    if (!rec?.lockedUntil) return null;
+    return Math.ceil(rec.lockedUntil / 1000);
+  }
+
+  return { isLockedOut, recordFailure, recordSuccess, getRemaining, getRetryAfterSeconds, getResetUnix };
+}
+
+export type FailureLimiter = ReturnType<typeof createFailureLimiter>;
+
+export function createAuthManager(config: AuthConfig) {
+  const { operatorHash, adminHash } = resolvePinHashes(config);
+  const limiter = createFailureLimiter({
+    maxFailures: config.maxFailures,
+    windowMs: config.failureWindowMs,
+    lockoutMs: config.lockoutMs,
+  });
+
+  const sessions = new Map<string, Session>();
+  const isLockedOut = limiter.isLockedOut;
+  const recordFailure = limiter.recordFailure;
+  const recordSuccess = limiter.recordSuccess;
 
   async function createSession(
     role: 'operator' | 'admin',
@@ -125,26 +164,9 @@ export function createAuthManager(config: AuthConfig) {
     sessions.delete(id);
   }
 
-  function getRemainingAttempts(ip: string): number {
-    if (isLockedOut(ip)) return 0;
-    const now = Date.now();
-    const rec = ipAuth.get(ip);
-    if (!rec) return config.maxFailures;
-    pruneFailures(rec, now, windowMs);
-    return Math.max(0, config.maxFailures - rec.failureTimes.length);
-  }
-
-  function getRetryAfterSeconds(ip: string): number | null {
-    const rec = ipAuth.get(ip);
-    if (!rec?.lockedUntil) return null;
-    return Math.max(0, Math.ceil((rec.lockedUntil - Date.now()) / 1000));
-  }
-
-  function getRateLimitResetUnix(ip: string): number | null {
-    const rec = ipAuth.get(ip);
-    if (!rec?.lockedUntil) return null;
-    return Math.ceil(rec.lockedUntil / 1000);
-  }
+  const getRemainingAttempts = limiter.getRemaining;
+  const getRetryAfterSeconds = limiter.getRetryAfterSeconds;
+  const getRateLimitResetUnix = limiter.getResetUnix;
 
   /** Creates a session without PIN verification — for trusted internal callers (Electron main process only). */
   function createTrustedSession(role: 'operator' | 'admin'): Session {

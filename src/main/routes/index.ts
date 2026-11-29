@@ -28,6 +28,7 @@ import { createProfilesRouter } from './profiles';
 import { loadProfile } from '../profiles/bootstrap';
 import { createBrandingRouter } from './branding';
 import { createPrompterRouter, type PrompterRouterDeps } from './prompter';
+import { createPlayersRouter, type PlayersRouterDeps } from './players';
 import type { ScriptDocsStore } from '../prompter/script-docs';
 import type { DocFetchResult } from '../prompter/doc-source';
 import type { StateStore } from '../state';
@@ -160,6 +161,8 @@ export interface RouteServices {
   listCameraDevices?: import('./camera').CameraRouterOptions['listDevices'];
   /** Forces a fresh camera enumeration/permission probe; absent in tests -> 501. */
   refreshCameraDevices?: import('./camera').CameraRouterOptions['refreshDevices'];
+  /** Spec 25 pairing and player management; omitted = routes not mounted. */
+  players?: Omit<PlayersRouterDeps, 'auth' | 'getAdminShowLocked'>;
 }
 
 // Renderer windows (operator, admin, remote) are loaded through this app's
@@ -220,6 +223,9 @@ export function mountRoutes(app: Express, s: RouteServices): void {
       closeSocketsForSession: s.closeSocketsForSession,
     })
   );
+  if (s.players) {
+    app.use(createPlayersRouter({ ...s.players, auth: s.auth, getAdminShowLocked: s.getAdminShowLocked }));
+  }
   app.use('/operator', createOperatorRouter(s.auth));
   app.use('/remote', createRemoteRouter(s.auth));
   app.use('/prompter-control', createPrompterControlRouter(s.auth));

@@ -256,7 +256,10 @@ function renderPageHtml(type: RenderContentType): string {
   var delay = 1000;
   function connect() {
     var proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    var ws = new WebSocket(proto + '://' + location.host + '/ws?render=1');
+    // Spec 25: on a network player the shell passes an output ticket in the
+    // page URL; forward it so this socket doesn't need the IP allowlist.
+    var ticket = new URLSearchParams(location.search).get('ticket');
+    var ws = new WebSocket(proto + '://' + location.host + '/ws?render=1' + (ticket ? '&ticket=' + encodeURIComponent(ticket) : ''));
     ws.onopen = function () { delay = 1000; };
     ws.onmessage = function (e) {
       try {
