@@ -33,3 +33,58 @@ Player sockets, ticketed render sockets, pairing and the session endpoint are **
 ## What the player socket can and can't do
 
 The player socket carries only control and health messages (`hello`, `heartbeat`, `ready`, `error` in one direction, and `assign`, `heartbeat_ack`, `identify`, `reload`, `revoked` in the other). It never receives app state. Operator actions sent on it are ignored. Messages are size-capped (8 KB) and rate-capped, and any malformed message is dropped. A socket that keeps sending junk is closed. A stolen token can't drive anything. It can still read: the render socket a ticket opens receives full app state, exactly like any LAN `?render=1` or `?graphics=1` socket (spec 25 §3.11). Revoke a lost or stolen box right away.
+
+## Load check: simulated players (spec 25 phase 0)
+
+`scripts/sim-players.ts` starts N simulated players that behave like the `/player/` shell: pair, open the session (`POST /api/players/session`), open `?player=1`, send `hello` and a heartbeat every 2 s, and on each `assign` open the page's own render socket (`/ws?render=1&ticket=…`), closing the previous one. An operator loop then claims lower thirds for one player after another every few seconds and times the result. Players without an assignment hold a bare `?render=1` socket so the host fans each patch out to N render sockets (`--no-fanout` turns that off).
+
+`tsx` is not a dependency of this repo; use `vite-node` (it ships with Vitest and runs the same TypeScript).
+
+### Running it
+
+In-process (no `--host`): the script starts its own host, registers the tokens directly, and reads memory from `process.memoryUsage()`.
+
+```bash
+npx vite-node scripts/sim-players.ts --players 24 --duration 30m --churn --report-every 10s
+```
+
+Against a real host (a running PConAir):
+
+```bash
+export PCONAIR_OPERATOR_PIN=…   # claims the outputs
+export PCONAIR_ADMIN_PIN=…      # pairs over REST and reads /api/health memory
+npx vite-node scripts/sim-players.ts --host http://192.168.1.50:3000 --players 24 --duration 30m --churn
+```
+
+Run it from a machine that is on the LAN allowlist, with Show Lock off. The host allows 20 pairing requests per address per 10 minutes, and all simulated players share one address. For 24 players, pair 20, add `--save-tokens tokens.json`, wait 10 minutes, then re-run with `--tokens tokens.json`. The tokens file is `{ "sim-01": "<token>", … }`; keep it private, and revoke the `sim-NN` players afterwards from Admin → Outputs. Pairing uses `replace`, so re-runs take over the same ids.
+
+| Option | Meaning |
+|---|---|
+| `--host URL` | Host to test. Omit to start an in-process host. |
+| `--players N` | Simulated players (default 24), ids `sim-01`…. |
+| `--duration 30m` | Run length (`ms`, `s`, `m`, `h`). |
+| `--churn` | Every 20 s drop a random half of the players (player and render sockets together) and reconnect them after 0.3–1.5 s. |
+| `--report-every 10s` | Progress line interval. Each line also samples host memory. |
+| `--change-every 3s` | How often the operator loop changes the L3 claim. |
+| `--tokens FILE`, `--save-tokens FILE` | Reuse or save paired tokens. |
+| `--no-fanout` | Do not give idle players a bare render socket. |
+
+### What it measures
+
+- **Assign latency**: operator claim sent until the claimed player's `assign` arrives.
+- **State latency**: claim sent until the resulting state patch reaches each render socket (p50 / p95 / max over every socket for every change).
+- **Host memory**: JS heap, from `/api/health` (admin) or `process.memoryUsage()` in-process. The health endpoint reports heap only, rounded to whole MB, not RSS. Growth compares the median of the 10–30% mark of the run with the median of the last 20%.
+- **Broadcast counts**: a monitor socket counts every `state_patch` the host sends, split into `connectionStatus`, `players` and `renderOutputs`. With `--churn`, each burst also reports the patches seen from the drop until 1.5 s after the last player is back. The 1 s debounce on the socket count should keep the `connectionStatus` count at 1–2 per burst however many players dropped. `players` patches (one per player status change) are not debounced.
+
+The script exits 0 and prints `RESULT: PASS` when its verdict holds, otherwise exit 1 with the reasons.
+
+### Phase 0 is done when
+
+A 30-minute, 24-player run with `--churn`, against a host on the LAN, ends with `RESULT: PASS`:
+
+- all 24 players paired and online at the end, no assigns missed;
+- state latency p95 under 100 ms (max reported alongside) and assign latency under 250 ms;
+- host heap growth under 10% (the §7 memory criterion);
+- churn bursts show about one `connectionStatus` patch per burst, not one per dropped player.
+
+`tests/sim-players.test.ts` runs the same core for 6 players over 5 s against `createFullServer` on every test run.
