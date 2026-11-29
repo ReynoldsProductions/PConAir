@@ -478,6 +478,29 @@ export function makeCameraState(): CameraState {
   };
 }
 
+/**
+ * Where the talent is reading, as a position in the script text rather than
+ * in pixels. Pixel offsets depend on each display's font, width and margins,
+ * so only a display that has laid the script out can say which words sit on
+ * the reading marker; it reports that back, and the server publishes the one
+ * report it trusts. Consumers without a layout of their own (Companion button
+ * text, character displays) read this. Runtime only, never persisted.
+ */
+export interface PrompterReadingState {
+  /** Offset into `prompter.script` of the line on the reading marker; null when no display is reporting. */
+  charIndex: number | null;
+  /** 'primary' = the app's output window or a `?primary=1` display; 'display' = any other prompter display. */
+  source: 'primary' | 'display' | null;
+  /** Prompter displays currently connected and reporting. */
+  reporters: number;
+  /** Epoch ms of the last change; null before the first report. */
+  updatedAt: number | null;
+}
+
+export function makePrompterReadingState(): PrompterReadingState {
+  return { charIndex: null, source: null, reporters: 0, updatedAt: null };
+}
+
 export interface AppState {
   currentMode: Mode;
   currentPreset: Preset | null;
@@ -494,6 +517,7 @@ export interface AppState {
   renderOutputs: RenderOutputsState;
   stageTimer: StageTimerState;
   prompter: PrompterState;
+  prompterReading: PrompterReadingState;
   graphics: GraphicsState;
   camera: CameraState;
 }

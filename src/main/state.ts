@@ -1,5 +1,5 @@
 import type { AppState } from '../shared/types';
-import { makePrompterState, makeCameraState } from '../shared/types';
+import { makePrompterState, makePrompterReadingState, makeCameraState } from '../shared/types';
 
 const INITIAL_STATE: AppState = {
   currentMode: 'idle',
@@ -58,6 +58,7 @@ const INITIAL_STATE: AppState = {
     configured: false,
   },
   prompter: makePrompterState(),
+  prompterReading: makePrompterReadingState(),
   graphics: {
     scoreboard: null,
     lowerThirds: { left: null, right: null },

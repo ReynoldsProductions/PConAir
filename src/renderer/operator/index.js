@@ -89,6 +89,9 @@
       ndi: { sourceName: "" }
     };
   }
+  function makePrompterReadingState() {
+    return { charIndex: null, source: null, reporters: 0, updatedAt: null };
+  }
 
   // src/renderer/operator/state.ts
   var DEFAULT_STATE = {
@@ -136,6 +139,7 @@
       configured: false
     },
     prompter: makePrompterState(),
+    prompterReading: makePrompterReadingState(),
     graphics: { scoreboard: null, lowerThirds: { left: null, right: null } },
     camera: makeCameraState()
   };

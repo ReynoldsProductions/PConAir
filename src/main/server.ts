@@ -32,6 +32,7 @@ import { createDataSourcePoller, type DataSourcePoller } from './packages/data-s
 import { createDataOverridesStore, type DataOverridesStore } from './packages/data-overrides';
 import type { ScriptDocsStore } from './prompter/script-docs';
 import type { DocFetchResult } from './prompter/doc-source';
+import { createReadingTracker, parseReadingMessage } from './prompter/reading';
 
 export interface ServerDeps {
   store: StateStore;
@@ -506,6 +507,44 @@ export function createServer(deps: ServerDeps) {
     broadcast({ type: 'state_patch', payload: patch });
   });
 
+  // Reading position (src/main/prompter/reading.ts): prompter displays report
+  // which character sits on their reading marker; one report is published.
+  const readingTracker = createReadingTracker((reading) => {
+    store.setState({ prompterReading: reading });
+  });
+  let readingScript = store.getState().prompter.script;
+  store.subscribe((patch) => {
+    if (patch.prompter && patch.prompter.script !== readingScript) {
+      readingScript = patch.prompter.script;
+      readingTracker.clearReports(Date.now());
+    }
+  });
+
+  /** Largest reading message accepted; a real one is about 70 bytes. */
+  const READING_MAX_BYTES = 256;
+
+  function attachReadingReporter(ws: WebSocket, primary: boolean): void {
+    const id = Symbol('prompter-reading');
+    readingTracker.add(id, { primary }, Date.now());
+    ws.on('message', (raw, isBinary) => {
+      if (isBinary) return;
+      const text = String(raw);
+      if (text.length > READING_MAX_BYTES) return;
+      const now = Date.now();
+      if (!readingTracker.allow(id, now)) return;
+      let msg: unknown;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        return;
+      }
+      // readingScript tracks the live script without getState()'s full deep copy.
+      const charIndex = parseReadingMessage(msg, readingScript);
+      if (charIndex !== null) readingTracker.report(id, charIndex, now);
+    });
+    ws.on('close', () => readingTracker.remove(id, Date.now()));
+  }
+
   function touchWebSocketClientCount(): void {
     store.setState({
       connectionStatus: {
@@ -532,6 +571,11 @@ export function createServer(deps: ServerDeps) {
       if (u.searchParams.get('graphics') === '1') {
         ws.send(JSON.stringify({ type: 'state', payload: store.getState() } satisfies WsServerMessage));
         touchWebSocketClientCount();
+        // A prompter display (?reading=1) may report where its reading marker
+        // is. That is the only message a read-only socket can send.
+        if (u.searchParams.get('reading') === '1') {
+          attachReadingReporter(ws, u.searchParams.get('primary') === '1');
+        }
         return;
       }
     } catch {

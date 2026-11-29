@@ -1,5 +1,6 @@
 import type { CompanionVariableDefinition, CompanionVariableValues } from '@companion-module/base'
 import type { PcoState, Transport } from './client.js'
+import { readingText } from './prompter-tiles.js'
 
 /**
  * Variable set = GSC module names preserved exactly (current_slide,
@@ -100,6 +101,9 @@ export const VARIABLE_DEFINITIONS: CompanionVariableDefinition[] = [
   { variableId: 'prompter_font_size', name: 'Prompter Font Size' },
   { variableId: 'prompter_script_loaded', name: 'Prompter Script Loaded (Yes/No)' },
   { variableId: 'prompter_mirrored', name: 'Prompter Mirrored (Yes/No)' },
+  { variableId: 'prompter_reading_text', name: 'Prompter: Line Being Read (from the reading marker)' },
+  { variableId: 'prompter_reading_percent', name: 'Prompter: Progress Through Script (%)' },
+  { variableId: 'prompter_reading_source', name: 'Prompter: Reading Position Source (primary/display/none)' },
 
   // ── prompter: Google Doc script source ──
   { variableId: 'prompter_doc_name', name: 'Prompter Doc: Library Name' },
@@ -185,6 +189,7 @@ export function stateToVariables(
   const tunnel = state.tunnel ?? null
   const ro = state.renderOutputs ?? {}
   const tp = state.prompter ?? null
+  const reading = state.prompterReading ?? null
   const sb = state.graphics?.scoreboard ?? null
   const gl3Left = state.graphics?.lowerThirds?.left ?? null
   const gl3Right = state.graphics?.lowerThirds?.right ?? null
@@ -278,6 +283,12 @@ export function stateToVariables(
     prompter_font_size: tp ? String(tp.fontSize) : '',
     prompter_script_loaded: yn(Boolean(tp?.script)),
     prompter_mirrored: yn(Boolean(tp?.mirrorX || tp?.mirrorY)),
+    prompter_reading_text: readingText(tp?.script ?? '', reading?.charIndex ?? null),
+    prompter_reading_percent:
+      reading && reading.charIndex !== null && tp?.script
+        ? String(Math.round((reading.charIndex / tp.script.length) * 100))
+        : '',
+    prompter_reading_source: reading?.source ?? 'none',
 
     // Word count of the text currently on the glass — not the staged count,
     // which is never surfaced here (see prompter_doc_staged for that signal;

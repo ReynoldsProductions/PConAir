@@ -31,7 +31,9 @@ export function createPrompterWindowManager(config: PrompterWindowConfig) {
   }
 
   function pageUrl(): string {
-    return `http://127.0.0.1:${getPort()}/prompter/`;
+    // The app's own output window is the display operators set up for the
+    // talent, so its reading position outranks any tablet (reading.ts).
+    return `http://127.0.0.1:${getPort()}/prompter/?primary=1`;
   }
 
   function isOpen(): boolean {
