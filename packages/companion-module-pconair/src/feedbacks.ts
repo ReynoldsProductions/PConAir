@@ -603,6 +603,30 @@ export function buildFeedbacks(getApp: GetAppState, isConnected: () => boolean):
       showInvert: true,
     },
 
+    // ── network players (spec 25) ──
+    player_online: {
+      type: 'boolean',
+      name: 'Player Is Online',
+      description: 'Active while the player is online or degraded; inactive when offline or not paired',
+      defaultStyle: { bgcolor: green, color: white },
+      options: [
+        {
+          type: 'dropdown',
+          id: 'player',
+          label: 'Player',
+          default: Object.keys(getApp().players ?? {})[0] ?? '',
+          allowCustom: true,
+          choices: Object.values(getApp().players ?? {}).map((p) => ({ id: p.id, label: p.name })),
+        },
+      ],
+      callback: async (feedback, context) => {
+        const id = await context.parseVariablesInString(String(feedback.options['player'] ?? ''))
+        const status = getApp().players?.[id]?.status
+        return status === 'online' || status === 'degraded'
+      },
+      showInvert: true,
+    },
+
     // ── presets ──
     current_preset_is: {
       type: 'boolean',

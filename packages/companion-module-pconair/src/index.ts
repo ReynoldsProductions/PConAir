@@ -17,6 +17,7 @@ import { VARIABLE_DEFINITIONS, stateToVariables } from './variables.js'
 import { buildActions } from './actions.js'
 import { buildFeedbacks } from './feedbacks.js'
 import { buildPresets } from './presets.js'
+import { playerVariableDefinitions, playerVariableValues, playerIdsSnapshot } from './players.js'
 import { buildPackageDefinitions, parsePackageList, type PackageInfo } from './packages.js'
 import type { PkgState } from './pkg-engine.js'
 import upgradeScripts from './upgrades.js'
@@ -59,6 +60,7 @@ class PcOnAirInstance extends InstanceBase<Config> {
   private scriptDocsSnapshot = ''
   private scriptDocsRefreshTimer: NodeJS.Timeout | null = null
   private tileLayout: TileLayout = DEFAULT_TILE_LAYOUT
+  private playersSnapshot = ''
 
   async init(config: Config): Promise<void> {
     this.tileLayout = tileLayoutFrom(config)
@@ -99,6 +101,7 @@ class PcOnAirInstance extends InstanceBase<Config> {
     // Drop everything the old host told us — otherwise its slide counts, cue
     // names and scores sit on the buttons until the new host sends a snapshot.
     this.state = {}
+    this.playersSnapshot = ''
     this.pkgStates.clear()
     // The text grid's size decides which tile variables and presets exist.
     this.tileLayout = tileLayoutFrom(config)
@@ -238,6 +241,7 @@ class PcOnAirInstance extends InstanceBase<Config> {
     this.setVariableDefinitions([
       ...VARIABLE_DEFINITIONS,
       ...tileVariableDefinitions(this.tileLayout),
+      ...playerVariableDefinitions(this.state.players ?? {}),
       ...this.pkgDefs.variableDefs,
     ])
     this.setPresetDefinitions(buildPresets(this.scriptDocs, this.tileLayout))
@@ -252,6 +256,12 @@ class PcOnAirInstance extends InstanceBase<Config> {
       pollingIntervalMs: Math.max(250, config.polling_interval_ms || 1000),
       onAppState: (patch, replace) => {
         this.state = replace ? patch : { ...this.state, ...patch }
+        // Player variables/feedback choices are dynamic: re-register when the set changes.
+        const playersSnapshot = playerIdsSnapshot(this.state.players ?? {})
+        if (playersSnapshot !== this.playersSnapshot) {
+          this.playersSnapshot = playersSnapshot
+          this.registerDefinitions()
+        }
         this.pushAllVariables()
         this.checkFeedbacks()
       },
@@ -339,6 +349,7 @@ class PcOnAirInstance extends InstanceBase<Config> {
     this.setVariableValues({
       ...stateToVariables(this.state, this.transport !== null, this.transport),
       ...tileVariableValues(this.state, this.tileLayout),
+      ...playerVariableValues(this.state.players ?? {}),
       ...(this.pkgDefs ? this.pkgDefs.computeVariableValues() : {}),
     })
   }

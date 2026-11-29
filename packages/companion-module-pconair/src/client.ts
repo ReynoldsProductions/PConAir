@@ -55,6 +55,16 @@ export interface PcoState {
   reliability: { panicActive: boolean }
   tunnel: { enabled: boolean; status: string; url: string | null; pinRequired: boolean; lastError: string | null }
   renderOutputs: Record<string, { bg: string; chromaColor: string; claimedOutput: string | null }>
+  /** Paired network players (spec 25), keyed by playerId. */
+  players: Record<
+    string,
+    {
+      id: string
+      name: string
+      status: 'online' | 'degraded' | 'offline'
+      outputs: Array<{ index: number; showing: string | null }>
+    }
+  >
   stageTimer: {
     overlayEnabled: boolean
     overlayPosition: string

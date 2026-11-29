@@ -201,6 +201,14 @@ line: the script's blank leader tracks it. Hiding the marker deliberately leaves
 that leader alone, so the script does not jump when an operator toggles it
 mid-show — use `?line=0` on a display that really should read from the top.
 
+## Sending the prompter to a network player
+
+`POST /api/prompter/output { "output": "player:<id>:<n>" }` shows the prompter
+on a paired network player (spec 25). The remote's Prompter page has an output
+selector for it. A player is never the primary display, so it doesn't report
+reading position. Assigning another content type to the same player output
+replaces the prompter (the response lists it under `replaced`).
+
 ## Third-party prompter services
 
 Admin → Prompter can also point at a separate prompter box that exposes

@@ -1125,6 +1125,30 @@ Set the NDI sender source name.
 - `sourceName` follows the `PConAir — <ROOM> <ROLE>` convention (spec 24, Decisions item 2). Whitespace is trimmed before it's stored.
 - Phase 1B has no show-profile room/role field to auto-generate this from yet; it is admin-set only until that lands (see spec 24 Phase 4C).
 
+### 2.11 Output claims and network players (spec 25 §3.3)
+
+Content is sent to an output by *claiming* it. A claim value is a local display id, `'obs'`, or a network player output `player:<playerId>:<n>`. Three endpoints store a claim; all require an operator session and share the same rules.
+
+| Endpoint | Stores |
+|---|---|
+| `POST /api/render/:type/output` | `renderOutputs[type].claimedOutput` |
+| `POST /api/prompter/output` | `prompter.claimedOutput` |
+| `POST /api/packages/:id/render/:renderId/output` | `packageOutputs[id][renderId]` |
+
+**Request:** `{ "output": "player:lectern:0" }`. `null` or `""` releases the claim.
+
+**Response (200 OK):** the updated slice (`renderOutputs`, `claimedOutput`, or `packageOutputs`), plus
+`"warning": string | null` (a *local* output already claimed elsewhere: warn, don't block) and
+`"replaced": string[]` (claims cleared because a player output shows one thing; entries are `l3`, `slides`, `stills`, `url`, `prompter`, or `package:<id>/<renderId>`).
+
+**Error Codes:**
+- `INVALID_MODE` (400): a `player:` value that doesn't parse, names a player that isn't paired (offline is fine), or an output index the player hasn't reported (index `0` is always accepted).
+- `ITEM_NOT_FOUND` (404): unknown package or render id.
+
+**State:** `AppState.packageOutputs: Record<packageId, Record<renderId, string>>` (absent = unassigned) and `AppState.prompter.claimedOutput: string | null`. Claims are runtime state: they are not part of show profiles, which today carry no render claims either.
+
+`GET /api/health` (admin) gains `players[]`: `id, name, tier, status, address, rttMs, lastSeenAt` and per output `index, label, fps, showing` (reported by the player) and `assigned` (the URL the host assigned).
+
 ---
 
 ## 3. WebSocket Protocol
