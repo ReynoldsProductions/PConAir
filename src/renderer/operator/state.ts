@@ -40,6 +40,7 @@ const DEFAULT_STATE: AppState = {
     stills: { bg: 'transparent', chromaColor: '#00b140', claimedOutput: null },
     url: { bg: 'opaque', chromaColor: '#00b140', claimedOutput: null },
   },
+  packageOutputs: {},
   stageTimer: {
     overlayEnabled: false,
     overlayPosition: 'bottom-left',

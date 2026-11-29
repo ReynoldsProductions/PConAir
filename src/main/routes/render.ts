@@ -3,6 +3,7 @@ import type { StateStore } from '../state';
 import type { AuthManager } from '../auth';
 import type { RenderBg, RenderContentType } from '../../shared/types';
 import { requireOperator } from './middleware';
+import { claimOutput } from '../players/claims';
 
 const RENDER_TYPES: RenderContentType[] = ['slides', 'l3', 'stills', 'url'];
 const BG_MODES: RenderBg[] = ['transparent', 'black', 'white', 'chroma', 'opaque'];
@@ -329,7 +330,8 @@ export function createRenderRouter(store: StateStore, auth: AuthManager): Router
     res.json({ renderOutputs: store.getState().renderOutputs });
   });
 
-  // Claim an output for a content type. Warns (does not block) on conflicts.
+  // Claim an output for a content type. Warns (does not block) on local conflicts; a
+  // player output (spec 25) shows one thing, so the previous claim is cleared and reported in `replaced`.
   router.post('/api/render/:type/output', opGuard, (req: Request, res: Response) => {
     const type = req.params.type;
     if (!isRenderType(type)) {
@@ -337,23 +339,15 @@ export function createRenderRouter(store: StateStore, auth: AuthManager): Router
       return;
     }
     const { output } = req.body as { output?: string | null };
-    const normalized = output === undefined || output === null || output === '' ? null : String(output);
-    const s = store.getState();
-    const conflicts = RENDER_TYPES.filter(
-      (t) => t !== type && normalized !== null && s.renderOutputs[t].claimedOutput === normalized
-    );
-    store.setState({
-      renderOutputs: {
-        ...s.renderOutputs,
-        [type]: { ...s.renderOutputs[type], claimedOutput: normalized },
-      },
-    });
+    const outcome = claimOutput(store, { kind: 'render', type }, output);
+    if (!outcome.ok) {
+      res.status(400).json({ error: { code: 'INVALID_MODE', message: outcome.message } });
+      return;
+    }
     res.json({
       renderOutputs: store.getState().renderOutputs,
-      warning:
-        conflicts.length > 0
-          ? `Output '${normalized}' is already in use by: ${conflicts.join(', ')} — proceeding anyway`
-          : null,
+      warning: outcome.warning,
+      replaced: outcome.replaced,
     });
   });
 
