@@ -1090,3 +1090,12 @@ The `demo-scores` package in `demo-packages/demo-scores/` is a working template 
 `demo-scores` keeps a hand-written `control.html` on purpose, as the worked example of that style. For the declarative style — the one you should start from — read `demo-packages/template-overlay/` and `demo-packages/template-timer/`: neither contains any control HTML at all, and both get a complete operator panel (including transport, a clock, an array-editing textarea and a live "Look" group) from `controls` alone.
 
 To sideload it: copy the `demo-scores/` directory into your user packages folder, hit Rescan, and you're running.
+
+## Sending a render to a network player
+
+`POST /api/packages/:id/render/:renderId/output { "output": "player:<id>:<n>" }`
+(operator session) shows that render on a paired network player (spec 25). The
+player loads `/packages/:id/render/:renderId`. A player output shows one thing:
+claiming it replaces whatever else was assigned there, and the response's
+`replaced` array says what was displaced. The remote's Packages page has an
+output selector per render; `null` releases the claim.

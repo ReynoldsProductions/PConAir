@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { computePlayerAssignments } from '../players/assignments';
 import { randomUUID } from 'crypto';
 import os from 'os';
 import type { StateStore } from '../state';
@@ -97,6 +98,7 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
 
   router.get('/health', adminGuard, (_req: Request, res: Response) => {
     const state = store.getState();
+    const assignments = computePlayerAssignments(state);
     const mem = process.memoryUsage();
     const heapUsedMb = Math.round(mem.heapUsed / (1024 * 1024));
     const heapTotalMb = Math.round(mem.heapTotal / (1024 * 1024));
@@ -160,6 +162,24 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
         trend,
       },
       watchdog: state.watchdog,
+      // Spec 25 §3.6: one row per paired player. Admin-only (address is operator-visible only).
+      players: Object.values(state.players ?? {}).map((p) => ({
+        id: p.id,
+        name: p.name,
+        tier: p.tier,
+        status: p.status,
+        address: p.address,
+        rttMs: p.rttMs,
+        lastSeenAt: p.lastSeenAt,
+        outputs: p.outputs.map((o) => ({
+          index: o.index,
+          label: o.label,
+          fps: o.fps,
+          showing: o.showing,
+          assigned:
+            assignments.get(p.id)?.find((a) => a.index === o.index)?.assignment?.url ?? null,
+        })),
+      })),
     });
   });
 

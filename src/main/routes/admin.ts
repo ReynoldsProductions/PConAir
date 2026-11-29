@@ -72,12 +72,32 @@ const HEALTH_DASH_JS = `(function(){
   var root=document.getElementById('health-root');
   var errEl=document.getElementById('health-err');
   function showErr(t){if(errEl)errEl.textContent=t||'';}
+  function cell(tr,text,cls){var td=document.createElement('td');td.textContent=text==null?'-':String(text);if(cls)td.className=cls;tr.appendChild(td);}
+  function renderPlayers(players){
+    var body=document.getElementById('players-body');
+    var empty=document.getElementById('players-empty');
+    if(!body)return;
+    while(body.firstChild)body.removeChild(body.firstChild);
+    if(empty)empty.style.display=players.length?'none':'block';
+    players.forEach(function(p){
+      var tr=document.createElement('tr');
+      cell(tr,p.name);cell(tr,p.id);cell(tr,p.status,'st-'+p.status);cell(tr,p.address);
+      cell(tr,p.rttMs==null?null:p.rttMs+' ms');
+      cell(tr,p.outputs.map(function(o){return o.index+': '+(o.fps==null?'-':o.fps.toFixed(1))+' fps';}).join(', '));
+      cell(tr,p.outputs.map(function(o){return o.index+': '+(o.showing||'idle')+(o.assigned&&o.assigned!==o.showing?' (assigned '+o.assigned+')':'');}).join(', '));
+      cell(tr,p.lastSeenAt?new Date(p.lastSeenAt).toLocaleTimeString():null);
+      body.appendChild(tr);
+    });
+  }
   async function load(){
     showErr('');
     try{
       var r=await fetch('/api/health',{credentials:'same-origin'});
       var j=await r.json();
       if(!r.ok){showErr((j.error&&j.error.message)||('HTTP '+r.status));return;}
+      var players=j.players||[];
+      delete j.players;
+      renderPlayers(players);
       if(root)root.textContent=JSON.stringify(j,null,2);
     }catch(e){showErr('Network error');}
   }
@@ -99,6 +119,9 @@ pre#health-root{margin:16px;font-size:12px;white-space:pre-wrap;word-break:break
 button{padding:8px 14px;border-radius:4px;border:1px solid #444;background:#2a2a2a;color:#fff;cursor:pointer}
 button:hover{background:#333}
 .muted{color:#888;font-size:12px}
+table{border-collapse:collapse;margin:16px;font-size:13px}
+th,td{border:1px solid #333;padding:6px 10px;text-align:left}
+.st-online{color:#81c784}.st-degraded{color:#ffb74d}.st-offline{color:#e57373}
 </style></head>
 <body>
 <header>
@@ -107,6 +130,10 @@ button:hover{background:#333}
   <span class="muted">Auto-refresh every 5s · Times UTC in JSON</span>
   <p id="health-err"></p>
 </header>
+<h2 style="margin:16px 16px 0;font-size:.9rem">Players</h2>
+<p id="players-empty" class="muted" style="margin:8px 16px">No players paired.</p>
+<table><thead><tr><th>Name</th><th>ID</th><th>Status</th><th>Address</th><th>RTT</th><th>FPS</th><th>Showing</th><th>Last seen</th></tr></thead>
+<tbody id="players-body"></tbody></table>
 <pre id="health-root">Loading…</pre>
 <script src="/admin/assets/health-dashboard.js"></script>
 </body></html>`;

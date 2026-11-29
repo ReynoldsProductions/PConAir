@@ -176,9 +176,12 @@ export interface RenderOutputState {
   bg: RenderBg;
   /** Used when bg === 'chroma'. */
   chromaColor: string;
-  /** Output claimed for this content type: display id, 'obs', or null (unassigned). */
+  /** Output claimed for this content type: display id, 'obs', `player:<id>:<n>` (spec 25), or null (unassigned). */
   claimedOutput: string | null;
 }
+
+/** packageId -> renderId -> claimed output. */
+export type PackageOutputsState = Record<string, Record<string, string>>;
 
 export type RenderOutputsState = Record<RenderContentType, RenderOutputState>;
 
@@ -330,6 +333,8 @@ export interface PrompterState {
   markerVisible: boolean;
   /** Google Doc source backing the script, when one is attached. */
   doc: PrompterDocState;
+  /** Output claimed for the prompter: display id, `player:<id>:<n>`, or null (unassigned). Spec 25 §3.3. */
+  claimedOutput: string | null;
 }
 
 export function makePrompterState(): PrompterState {
@@ -360,6 +365,7 @@ export function makePrompterState(): PrompterState {
       error: null,
       lastCheckedAt: null,
     },
+    claimedOutput: null,
   };
 }
 
@@ -521,6 +527,11 @@ export interface AppState {
   watchdog: WatchdogState;
   tunnel: TunnelState;
   renderOutputs: RenderOutputsState;
+  /**
+   * Outputs claimed per package render (spec 25 §3.3): packageId -> renderId -> output
+   * (display id, `player:<id>:<n>`). Absent = unassigned.
+   */
+  packageOutputs: PackageOutputsState;
   stageTimer: StageTimerState;
   prompter: PrompterState;
   prompterReading: PrompterReadingState;

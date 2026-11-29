@@ -279,6 +279,7 @@ export function mountRoutes(app: Express, s: RouteServices): void {
         dataOverrides: s.dataOverrides,
         dataSourcePoller: s.dataSourcePoller,
         warningsStore: s.warningsStore,
+        store: s.store,
       })
     );
   }

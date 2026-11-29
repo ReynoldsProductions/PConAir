@@ -10,6 +10,8 @@ import type { DataOverridesStore } from '../packages/data-overrides';
 import type { DataSourcePoller } from '../packages/data-sources';
 import type { WarningsStore, FitWarning } from '../packages/warnings';
 import { requireOperator, requireAdmin } from './middleware';
+import type { StateStore } from '../state';
+import { claimOutput } from '../players/claims';
 import { validateColorPatch } from '../packages/controls-validate';
 
 /**
@@ -124,10 +126,12 @@ export interface PackagesRouterDeps {
   dataSourcePoller: DataSourcePoller | null;
   /** Spec 22 -- live text-fit overflow warnings, per (packageId, renderId). */
   warningsStore: WarningsStore;
+  /** Holds per-render output claims (spec 25 §3.3). */
+  store: StateStore;
 }
 
 export function createPackagesRouter(deps: PackagesRouterDeps): Router {
-  const { hub, auth, transportEngine, presence, dataOverrides, dataSourcePoller, warningsStore } = deps;
+  const { hub, auth, transportEngine, presence, dataOverrides, dataSourcePoller, warningsStore, store } = deps;
   const router = Router();
   const opGuard = requireOperator(auth);
   const adminGuard = requireAdmin(auth);
@@ -387,6 +391,27 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
     }
     res.sendFile(abs);
   }
+
+  // Claim an output for one package render (spec 25 §3.3). Same rules as /api/render/:type/output.
+  router.post('/api/packages/:id/render/:renderId/output', opGuard, (req: Request, res: Response) => {
+    const pkg = hub.find(req.params.id);
+    const render = pkg?.manifest.renders.find((r) => r.id === req.params.renderId);
+    if (!pkg || !render) {
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: 'Package or render not found' } });
+      return;
+    }
+    const { output } = (req.body ?? {}) as { output?: string | null };
+    const outcome = claimOutput(store, { kind: 'package', packageId: pkg.manifest.id, renderId: render.id }, output);
+    if (!outcome.ok) {
+      res.status(400).json({ error: { code: 'INVALID_MODE', message: outcome.message } });
+      return;
+    }
+    res.json({
+      packageOutputs: store.getState().packageOutputs,
+      warning: outcome.warning,
+      replaced: outcome.replaced,
+    });
+  });
 
   router.get('/packages/:id/render/:renderId', (req: Request, res: Response) => {
     const pkg = hub.find(req.params.id);
