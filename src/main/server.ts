@@ -185,6 +185,12 @@ function createWsSessionRegistry() {
   };
 }
 
+/** Core render pages, the prompter display and package render pages (never control pages). */
+const FRAMABLE_PATH = /^\/(?:render(?:\/|$)|prompter\/?$|packages\/[^/]+\/render(?:\/|$))/;
+export function isSameOriginFramablePath(p: string): boolean {
+  return FRAMABLE_PATH.test(p);
+}
+
 export function createServer(deps: ServerDeps) {
   const {
     store,
@@ -420,9 +426,16 @@ export function createServer(deps: ServerDeps) {
     next();
   });
 
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'DENY');
+    // Render surfaces may be framed by the same origin only: the /player/ shell
+    // (spec 25) shows them in an iframe. Everything else stays unframable.
+    if (isSameOriginFramablePath(req.path)) {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    } else {
+      res.setHeader('X-Frame-Options', 'DENY');
+    }
     res.setHeader('Cache-Control', 'no-store');
     next();
   });

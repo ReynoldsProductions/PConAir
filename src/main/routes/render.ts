@@ -3,6 +3,7 @@ import type { StateStore } from '../state';
 import type { AuthManager } from '../auth';
 import type { RenderBg, RenderContentType } from '../../shared/types';
 import { requireOperator } from './middleware';
+import { FRAME_HOOKS_JS } from '../player-shell/frame-hooks';
 
 const RENDER_TYPES: RenderContentType[] = ['slides', 'l3', 'stills', 'url'];
 const BG_MODES: RenderBg[] = ['transparent', 'black', 'white', 'chroma', 'opaque', 'matte'];
@@ -48,6 +49,7 @@ function renderPageHtml(type: RenderContentType): string {
 <script>
 (function () {
   var TYPE = ${JSON.stringify(type)};
+${FRAME_HOOKS_JS}
   var qs = new URLSearchParams(location.search);
   var bgParam = qs.get('bg');
   var chromaParam = qs.get('chroma');
@@ -257,12 +259,13 @@ function renderPageHtml(type: RenderContentType): string {
     else if (TYPE === 'l3') renderL3();
     else if (TYPE === 'slides') renderSlides();
     else renderUrl();
+    pcReady();
   }
 
   var delay = 1000;
   function connect() {
     var proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    var ws = new WebSocket(proto + '://' + location.host + '/ws?render=1');
+    var ws = new WebSocket(proto + '://' + location.host + '/ws?render=1' + pcTicketQuery());
     ws.onopen = function () { delay = 1000; };
     ws.onmessage = function (e) {
       try {
