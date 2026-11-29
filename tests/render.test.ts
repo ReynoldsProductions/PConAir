@@ -42,6 +42,21 @@ describe('render pages and output API', () => {
     }
   });
 
+  it('every render page supports bg=matte (black page, white-silhouette stage)', async () => {
+    for (const type of ['slides', 'l3', 'stills', 'url']) {
+      const res = await request(app).get(`/render/${type}`);
+      expect(res.text).toMatch(/matte:\s*'#000000'/);
+      expect(res.text).toMatch(/body\.bg-matte #stage\s*\{[^}]*filter:\s*brightness\(0\) invert\(1\)/);
+      expect(res.text).toContain("classList.toggle('bg-matte'");
+    }
+  });
+
+  it('accepts bg=matte on the background endpoint', async () => {
+    const res = await request(app).post('/api/render/l3/background').set('Cookie', opCookie).send({ bg: 'matte' });
+    expect(res.status).toBe(200);
+    expect(store.getState().renderOutputs.l3.bg).toBe('matte');
+  });
+
   it('404s unknown render types', async () => {
     const res = await request(app).get('/render/nope');
     expect(res.status).toBe(404);

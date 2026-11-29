@@ -170,7 +170,7 @@ export interface WatchdogState {
 // ---- Software output path (render pages) ----
 
 export type RenderContentType = 'slides' | 'l3' | 'stills' | 'url';
-export type RenderBg = 'transparent' | 'black' | 'white' | 'chroma' | 'opaque';
+export type RenderBg = 'transparent' | 'black' | 'white' | 'chroma' | 'opaque' | 'matte';
 
 export interface RenderOutputState {
   bg: RenderBg;

@@ -183,6 +183,17 @@ describe('T3 — Backgrounds', () => {
     expect(elem.style.backgroundColor).toMatch(/rgb\(0, 128, 0\)|008000|green|#008000/i);
   });
 
+  it('bg=matte forces a black page and a white-silhouette filter on the stage wrapper', () => {
+    window.history.replaceState({}, '', '/packages/p/render/main?bg=matte');
+    loadRuntime();
+    loadDebugModule();
+    const wrapper = document.querySelector('.pc-stage-wrapper') as HTMLElement;
+    expect(wrapper).toBeTruthy();
+    expect(wrapper.classList.contains('pc-bg-matte')).toBe(true);
+    expect(document.body.style.getPropertyValue('background-color')).toMatch(/#000|rgb\(0, 0, 0\)/);
+    expect(document.documentElement.style.getPropertyValue('background-color')).toMatch(/#000|rgb\(0, 0, 0\)/);
+  });
+
   it('invalid background values are ignored', () => {
     window.history.replaceState({}, '', '/packages/p/render/main?bg=not_a_color');
     const PConAir = loadRuntime();

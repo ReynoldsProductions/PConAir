@@ -40,6 +40,14 @@
   display: contents;
 }
 
+.pc-stage-wrapper.pc-bg-matte {
+  display: block;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  filter: brightness(0) invert(1);
+}
+
 .pc-stage-scale {
   display: block;
 }

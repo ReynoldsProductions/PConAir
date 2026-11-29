@@ -32,7 +32,14 @@ window.PConAir = (function (Base) {
     document.body.appendChild(wrapper);
     
     /* Handle background */
-    if (bgParam === 'checker') {
+    if (bgParam === 'matte') {
+      /* Key signal for a hardware keyer: black page, content flattened to
+         white with its alpha kept, so it reads as grey = alpha. The wrapper
+         is the filtered layer; the page behind it must stay black. */
+      wrapper.classList.add('pc-bg-matte');
+      document.documentElement.style.setProperty('background-color', '#000', 'important');
+      document.body.style.setProperty('background-color', '#000', 'important');
+    } else if (bgParam === 'checker') {
       wrapper.classList.add('pc-bg-checker');
     } else if (bgParam) {
       /* Treat as a hex color */

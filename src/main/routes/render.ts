@@ -5,7 +5,7 @@ import type { RenderBg, RenderContentType } from '../../shared/types';
 import { requireOperator } from './middleware';
 
 const RENDER_TYPES: RenderContentType[] = ['slides', 'l3', 'stills', 'url'];
-const BG_MODES: RenderBg[] = ['transparent', 'black', 'white', 'chroma', 'opaque'];
+const BG_MODES: RenderBg[] = ['transparent', 'black', 'white', 'chroma', 'opaque', 'matte'];
 
 function isRenderType(t: string): t is RenderContentType {
   return (RENDER_TYPES as string[]).includes(t);
@@ -26,6 +26,7 @@ function renderPageHtml(type: RenderContentType): string {
 <style>
   html, body { margin: 0; padding: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; }
   #stage { position: fixed; inset: 0; }
+  body.bg-matte #stage { filter: brightness(0) invert(1); }
   #stage img.full, #stage video.full { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .fade-layer { position: absolute; inset: 0; opacity: 0; transition: opacity 0.5s ease; }
   .fade-layer.visible { opacity: 1; }
@@ -61,8 +62,12 @@ function renderPageHtml(type: RenderContentType): string {
       black: '#000000',
       white: '#ffffff',
       chroma: chroma,
-      opaque: '#000000'
+      opaque: '#000000',
+      matte: '#000000'
     };
+    // matte = key signal: the stage is flattened to white (alpha kept), so over
+    // the black page it reads white where opaque, grey where translucent.
+    document.body.classList.toggle('bg-matte', bg === 'matte');
     document.body.style.background = map[bg] !== undefined ? map[bg] : 'transparent';
   }
 

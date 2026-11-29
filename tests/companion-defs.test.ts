@@ -208,6 +208,11 @@ describe('companion module definitions', () => {
       expect(h.posted).toEqual([]);
     });
 
+    it('set_render_bg accepts matte', async () => {
+      await run(actions, 'set_render_bg', { content: 'l3', bg: 'matte' });
+      expect(h.posted[0]).toEqual({ path: '/api/render/l3/background', body: { bg: 'matte' } });
+    });
+
     it('set_render_bg parses the chroma color variable', async () => {
       await run(actions, 'set_render_bg', { content: 'l3', bg: 'chroma', chroma_color: '#$(test:n)$(test:n)' });
       expect(h.posted[0]).toEqual({ path: '/api/render/l3/background', body: { bg: 'chroma', chromaColor: '#77' } });
