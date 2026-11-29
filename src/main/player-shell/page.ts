@@ -351,7 +351,8 @@ const PLAYER_SCRIPT = String.raw`
 
     function heartbeat() {
       hbSeq++;
-      send({ type: 'heartbeat', seq: hbSeq, outputs: [{ index: OUTPUT, fps: measuredFps(), showing: live ? live.url : null }] });
+      // A cross-origin frame can't be measured from here (and our own rAF rate says nothing about it): fps is null for links.
+      send({ type: 'heartbeat', seq: hbSeq, outputs: [{ index: OUTPUT, fps: live && live.link ? null : measuredFps(), showing: live ? live.url : null }] });
     }
 
     // ---- host messages -------------------------------------------------
@@ -388,20 +389,63 @@ const PLAYER_SCRIPT = String.raw`
       pending = null;
     }
 
+    // ---- WebRTC links (spec 25 §3.12): cross-origin, allowlisted by the host ----
+    // Mirrors src/shared/webrtc-sources.ts (tests/webrtc-sources-shell-parity.test.ts keeps them in step).
+    function isPrivateHost(h) {
+      h = String(h).toLowerCase();
+      if (h === 'localhost' || h === '[::1]' || h === '::1') return true;
+      var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+      if (!m) return false;
+      var a = +m[1], b = +m[2];
+      if (+m[1] > 255 || +m[2] > 255 || +m[3] > 255 || +m[4] > 255) return false;
+      return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+    }
+
+    /** Why a link can't be framed, or null when it may be. */
+    function linkProblem(u, allowed) {
+      if (typeof u !== 'string' || !u) return 'no url';
+      var parsed;
+      try { parsed = new win.URL(u); } catch (e) { return 'not an absolute url'; }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return 'only http(s) links can be shown';
+      if (parsed.username || parsed.password) return 'credentials in the url';
+      if (parsed.protocol === 'http:' && !isPrivateHost(parsed.hostname)) return 'plain http is only allowed for private addresses';
+      if (!Array.isArray(allowed) || allowed.indexOf(parsed.origin) < 0) return 'origin ' + parsed.origin + ' is not on the allowlist';
+      return null;
+    }
+
+    /** What the host sees as "showing": the link without password parameters. */
+    function redactLink(u) {
+      var hashAt = u.indexOf('#');
+      var hash = hashAt >= 0 ? u.slice(hashAt) : '';
+      var rest = hashAt >= 0 ? u.slice(0, hashAt) : u;
+      var qAt = rest.indexOf('?');
+      if (qAt < 0) return u;
+      var kept = rest.slice(qAt + 1).split('&').filter(function (kv) {
+        var k = kv.split('=')[0].toLowerCase();
+        return k !== 'password' && k !== 'pw' && k !== 'pass';
+      });
+      return rest.slice(0, qAt) + (kept.length ? '?' + kept.join('&') : '') + hash;
+    }
+
     function onAssign(msg) {
       if (msg.index !== OUTPUT) return;
       var kind = msg.kind || 'page';
-      if (kind !== 'page') {
+      var link = kind === 'webrtc-link';
+      if (kind !== 'page' && !link) {
         goIdle();
         sendError(OUTPUT, 'unsupported assignment kind: ' + kind);
         return;
       }
       if (msg.url === null || msg.url === undefined) { goIdle(); return; }
-      if (!sameOriginPath(msg.url)) {
+      if (link) {
+        var problem = linkProblem(msg.url, msg.allowedOrigins);
+        if (problem) { sendError(OUTPUT, 'rejected webrtc link: ' + problem); return; }
+      } else if (!sameOriginPath(msg.url)) {
         sendError(OUTPUT, 'rejected assignment: only same-origin paths can be shown');
         return;
       }
-      var key = msg.url + '\n' + (msg.ticket || '');
+      var shown = link ? redactLink(msg.url) : msg.url;
+      var key = (link ? 'link\n' : '') + msg.url + '\n' + (msg.ticket || '');
       if (pending && pending.key === key) return;
       if (!pending && live && live.key === key) {
         send({ type: 'ready', index: OUTPUT, url: live.url });
@@ -410,12 +454,15 @@ const PLAYER_SCRIPT = String.raw`
       dropPending();
       var el = doc.createElement('iframe');
       el.dataset.state = 'pending';
+      // autoplay only: a link never gets camera or microphone permission.
       el.setAttribute('allow', 'autoplay');
-      el.setAttribute('src', withTicket(msg.url, msg.ticket));
-      var p = { el: el, url: msg.url, key: key, timer: null };
+      el.setAttribute('src', link ? msg.url : withTicket(msg.url, msg.ticket));
+      var p = { el: el, url: shown, key: key, link: link, timer: null };
+      // A cross-origin page can't post pconair:ready, so a link swaps on the frame's load event.
+      if (link) el.addEventListener('load', function () { if (pending === p) swap(true); });
       p.timer = env.setTimeout(function () {
         if (pending !== p) return;
-        sendError(OUTPUT, 'page did not signal ready within ' + (READY_TIMEOUT_MS / 1000) + 's: ' + p.url);
+        sendError(OUTPUT, (link ? 'link did not finish loading within ' : 'page did not signal ready within ') + (READY_TIMEOUT_MS / 1000) + 's: ' + p.url);
         swap(false);
       }, READY_TIMEOUT_MS);
       pending = p;
@@ -436,7 +483,7 @@ const PLAYER_SCRIPT = String.raw`
     }
 
     function onMessage(e) {
-      if (!pending || !e || e.origin !== loc.origin) return;
+      if (!pending || pending.link || !e || e.origin !== loc.origin) return;
       var d = e.data;
       if (!d || d.type !== 'pconair:ready') return;
       if (e.source !== pending.el.contentWindow) return;
@@ -539,7 +586,16 @@ export const PLAYER_PAGE_HTML = `<!DOCTYPE html>
 
 /**
  * Same posture as the prompter page: one inline script and stylesheet. The
- * shell frames only its own origin and opens only its own sockets.
+ * shell frames its own origin plus the admin's WebRTC origin allowlist
+ * (spec 25 §3.12) and opens only its own sockets. Built per request so an
+ * allowlist change reaches the next page load.
  */
-export const PLAYER_CSP =
-  "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'";
+export function buildPlayerCsp(allowedOrigins: readonly string[]): string {
+  // Only plain origins reach the header; anything else would be a way to inject directives.
+  const origins = allowedOrigins.filter((o) => /^https?:\/\/[A-Za-z0-9.\-[\]:]+$/.test(o));
+  const frameSrc = ["'self'", ...origins].join(' ');
+  return `default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src ${frameSrc}; connect-src 'self' ws: wss:; frame-ancestors 'none'`;
+}
+
+/** The policy with no external sources. */
+export const PLAYER_CSP = buildPlayerCsp([]);

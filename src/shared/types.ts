@@ -1,6 +1,7 @@
 // AppState — the single source of truth for all runtime state.
 // Matches specs/02-api-state-contract.md §1.1
 import type { PlayersState } from './players';
+import type { WebrtcSource } from './webrtc-sources';
 
 export type Mode = 'slides' | 'url' | 'media-library' | 'camera' | 'idle';
 export type ABInstance = 'A' | 'B';
@@ -532,6 +533,12 @@ export interface AppState {
    * (display id, `player:<id>:<n>`). Absent = unassigned.
    */
   packageOutputs: PackageOutputsState;
+  /** Outputs claimed per saved WebRTC source (spec 25 §3.12): sourceId -> output. Absent = unassigned. */
+  sourceOutputs: Record<string, string>;
+  /** Saved WebRTC sources (mirror of the active show profile's list). */
+  webrtcSources: WebrtcSource[];
+  /** Origins a WebRTC source may point at (mirror of the app setting). */
+  webrtcAllowedOrigins: string[];
   stageTimer: StageTimerState;
   prompter: PrompterState;
   prompterReading: PrompterReadingState;
@@ -565,6 +572,7 @@ export type ErrorCode =
   | 'FORBIDDEN'
   | 'FILE_TOO_LARGE'
   // Spec 25 pairing (src/main/players/pairing.ts)
+  | 'WEBRTC_ORIGIN_NOT_ALLOWED'
   | 'PLAYER_ID_TAKEN'
   | 'PAIRING_CODE_INVALID';
 

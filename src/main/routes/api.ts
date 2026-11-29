@@ -1,3 +1,4 @@
+import { parseWebrtcOrigins } from '../../shared/webrtc-sources';
 import { Router, Request, Response } from 'express';
 import { computePlayerAssignments } from '../players/assignments';
 import { randomUUID } from 'crypto';
@@ -427,6 +428,7 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
       prompterHost: s.prompterHost,
       launchAtLogin: s.launchAtLogin,
       allowPlayersViaTunnel: s.allowPlayersViaTunnel,
+      webrtcAllowedOrigins: s.webrtcAllowedOrigins,
       director: {
         offices: s.director.offices.map((o) => ({
           id: o.id,
@@ -449,6 +451,14 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
     if (body.backupIps !== undefined) patch.backupIps = body.backupIps as string[];
     if (typeof body.launchAtLogin === 'boolean') patch.launchAtLogin = body.launchAtLogin;
     if (typeof body.allowPlayersViaTunnel === 'boolean') patch.allowPlayersViaTunnel = body.allowPlayersViaTunnel;
+    if (body.webrtcAllowedOrigins !== undefined) {
+      const parsed = parseWebrtcOrigins(body.webrtcAllowedOrigins);
+      if (!parsed.ok) {
+        res.status(400).json({ error: { code: 'INVALID_URL', message: parsed.message } });
+        return;
+      }
+      patch.webrtcAllowedOrigins = parsed.origins;
+    }
     if (body.director !== undefined) {
       const raw = body.director as { offices?: unknown };
       const incoming = Array.isArray(raw?.offices) ? (raw.offices as unknown[]) : [];
@@ -478,6 +488,7 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
       backupIps: next.backupIps,
       launchAtLogin: next.launchAtLogin,
       allowPlayersViaTunnel: next.allowPlayersViaTunnel,
+      webrtcAllowedOrigins: next.webrtcAllowedOrigins,
       director: {
         offices: next.director.offices.map((o) => ({
           id: o.id,

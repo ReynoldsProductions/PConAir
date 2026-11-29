@@ -16,7 +16,8 @@ import type { SlidesWindowManager } from './slides/window-manager';
 import type { WsServerMessage } from '../shared/types';
 
 import type { ProfilePaths } from './profiles/paths';
-import { loadProfile } from './profiles/bootstrap';
+import { loadProfile, syncActiveProfileWebrtcSources } from './profiles/bootstrap';
+import { createWebrtcSourcesStore } from './webrtc-sources';
 import { parseCookieHeader } from './cookie-parse';
 import { isClientIpAllowlisted } from './security/ip-allowlist';
 import { createTunnelPinGate } from './security/tunnel-pin';
@@ -382,6 +383,33 @@ export function createServer(deps: ServerDeps) {
           },
         }
       : createMemoryPlayerPersistence();
+  // ---- Spec 25 §3.12: saved WebRTC sources and their origin allowlist ----
+  // The sources live in the active show profile; the allowlist is an app setting.
+  // Both are mirrored into AppState so assignments derive purely from state.
+  if (getAppSettingsDep) store.setState({ webrtcAllowedOrigins: getAppSettingsDep().webrtcAllowedOrigins });
+  const webrtcSources = createWebrtcSourcesStore({
+    getAllowedOrigins: () => store.getState().webrtcAllowedOrigins,
+    onChange: (list) => {
+      const ids = new Set(list.map((x) => x.id));
+      const current = store.getState().sourceOutputs;
+      // A deleted source releases its output.
+      const sourceOutputs = Object.fromEntries(Object.entries(current).filter(([id]) => ids.has(id)));
+      store.setState({ webrtcSources: list, sourceOutputs });
+      syncActiveProfileWebrtcSources(profilePaths, getActiveProfileId(), list);
+    },
+  });
+  {
+    const saved = loadProfile(profilePaths, getActiveProfileId())?.webrtcSources ?? [];
+    webrtcSources.replaceAll(saved);
+    store.setState({ webrtcSources: webrtcSources.list() });
+  }
+  const saveAppSettingsMirrored: RouteServices['saveAppSettingsPatch'] = saveAppSettingsDep
+    ? (patch) => {
+        const next = saveAppSettingsDep(patch);
+        if (patch.webrtcAllowedOrigins !== undefined) store.setState({ webrtcAllowedOrigins: next.webrtcAllowedOrigins });
+        return next;
+      }
+    : undefined;
   const allowPlayersViaTunnel = (): boolean => getAppSettingsDep?.().allowPlayersViaTunnel === true;
   const playerRegistry = createPlayerRegistry(playerPersistence);
   const outputTickets = createOutputTicketStore();
@@ -476,7 +504,8 @@ export function createServer(deps: ServerDeps) {
       }),
     getBackupSettings: deps.getBackupSettings,
     getAppSettings: deps.getAppSettings,
-    saveAppSettingsPatch: deps.saveAppSettingsPatch,
+    saveAppSettingsPatch: saveAppSettingsMirrored,
+    webrtcSources,
     openDirectorWindow: deps.openDirectorWindow,
     saveCameraSettings: deps.saveCameraSettings,
     listCameraDevices: deps.listCameraDevices,

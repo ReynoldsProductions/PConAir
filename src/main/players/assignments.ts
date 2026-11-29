@@ -4,6 +4,7 @@
 import type { AppState } from '../../shared/types';
 import { parsePlayerOutputId } from '../../shared/players';
 import type { StateStore } from '../state';
+import { checkWebrtcUrl, buildWebrtcPlayerUrl } from '../../shared/webrtc-sources';
 import { listClaims, type ClaimTarget } from './claims';
 import type {
   GetPlayerAssignments,
@@ -12,7 +13,7 @@ import type {
   PlayerOutputAssignment,
 } from './types';
 
-function urlFor(state: AppState, target: ClaimTarget): string {
+function urlFor(state: AppState, target: Exclude<ClaimTarget, { kind: 'source' }>): string {
   if (target.kind === 'render') {
     const out = state.renderOutputs[target.type];
     let url = `/render/${target.type}?bg=${encodeURIComponent(out.bg)}`;
@@ -22,6 +23,16 @@ function urlFor(state: AppState, target: ClaimTarget): string {
   // A player is never the primary prompter display (no `?primary=1`).
   if (target.kind === 'prompter') return '/prompter';
   return `/packages/${encodeURIComponent(target.packageId)}/render/${encodeURIComponent(target.renderId)}`;
+}
+
+function assignmentFor(state: AppState, target: ClaimTarget): PlayerAssignment | null {
+  if (target.kind === 'source') {
+    // A deleted source, or one whose origin has since left the allowlist, shows nothing.
+    const source = (state.webrtcSources ?? []).find((s) => s.id === target.sourceId);
+    if (!source || !checkWebrtcUrl(source.url, state.webrtcAllowedOrigins ?? []).ok) return null;
+    return { kind: 'webrtc-link', url: buildWebrtcPlayerUrl(source.url) };
+  }
+  return { kind: 'page', url: urlFor(state, target) };
 }
 
 /** Per player, one entry per known output (idle = null) plus any claimed output not yet known. */
@@ -40,7 +51,7 @@ export function computePlayerAssignments(state: AppState): Map<string, PlayerOut
       slots = new Map();
       bySlot.set(addr.playerId, slots);
     }
-    slots.set(addr.outputIndex, { kind: 'page', url: urlFor(state, claim.target) });
+    slots.set(addr.outputIndex, assignmentFor(state, claim.target));
   }
   const result = new Map<string, PlayerOutputAssignment[]>();
   for (const [playerId, slots] of bySlot) {
@@ -57,7 +68,9 @@ export function createGetPlayerAssignments(store: Pick<StateStore, 'getState'>):
   return (playerId) => computePlayerAssignments(store.getState()).get(playerId) ?? [];
 }
 
-const RELEVANT: Array<keyof AppState> = ['renderOutputs', 'prompter', 'packageOutputs', 'players'];
+const RELEVANT: Array<keyof AppState> = [
+  'renderOutputs', 'prompter', 'packageOutputs', 'players', 'sourceOutputs', 'webrtcSources', 'webrtcAllowedOrigins',
+];
 
 function flatten(m: Map<string, PlayerOutputAssignment[]>): Map<string, string> {
   const flat = new Map<string, string>();
