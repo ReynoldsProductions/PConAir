@@ -73,6 +73,16 @@ const HEALTH_DASH_JS = `(function(){
   var errEl=document.getElementById('health-err');
   function showErr(t){if(errEl)errEl.textContent=t||'';}
   function cell(tr,text,cls){var td=document.createElement('td');td.textContent=text==null?'-':String(text);if(cls)td.className=cls;tr.appendChild(td);}
+  function renderUnpaired(rows){
+    var body=document.getElementById('players-body');
+    if(!body)return;
+    rows.forEach(function(u){
+      var tr=document.createElement('tr');
+      cell(tr,u.playerId+' (not paired)');cell(tr,u.playerId);cell(tr,'not paired','st-offline');cell(tr,null);cell(tr,null);cell(tr,null);
+      cell(tr,u.outputIndex+': assigned '+(u.assigned||'-')+' (waiting for pairing)');cell(tr,null);
+      body.appendChild(tr);
+    });
+  }
   function renderPlayers(players){
     var body=document.getElementById('players-body');
     var empty=document.getElementById('players-empty');
@@ -96,8 +106,10 @@ const HEALTH_DASH_JS = `(function(){
       var j=await r.json();
       if(!r.ok){showErr((j.error&&j.error.message)||('HTTP '+r.status));return;}
       var players=j.players||[];
-      delete j.players;
+      var unpaired=j.unpairedAssignments||[];
+      delete j.players;delete j.unpairedAssignments;
       renderPlayers(players);
+      renderUnpaired(unpaired);
       if(root)root.textContent=JSON.stringify(j,null,2);
     }catch(e){showErr('Network error');}
   }

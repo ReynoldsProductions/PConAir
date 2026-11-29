@@ -1,5 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { computePlayerAssignments } from '../players/assignments';
+import { listClaims } from '../players/claims';
+import { parsePlayerOutputId } from '../../shared/players';
 import { randomUUID } from 'crypto';
 import os from 'os';
 import type { StateStore } from '../state';
@@ -167,6 +169,12 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
       },
       watchdog: state.watchdog,
       // Spec 25 §3.6: one row per paired player. Admin-only (address is operator-visible only).
+      // Claims restored from a show profile for boxes not paired on this host (they activate on pairing).
+      unpairedAssignments: listClaims(state).flatMap((c) => {
+        const addr = parsePlayerOutputId(c.output);
+        if (!addr || state.players?.[addr.playerId]) return [];
+        return [{ playerId: addr.playerId, outputIndex: addr.outputIndex, assigned: assignments.get(addr.playerId)?.find((a) => a.index === addr.outputIndex)?.assignment?.url ?? null }];
+      }),
       players: Object.values(state.players ?? {}).map((p) => ({
         id: p.id,
         name: p.name,

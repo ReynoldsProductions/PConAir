@@ -14,6 +14,7 @@ import { createPresetsStore } from '../src/main/presets';
 import { createScriptDocsStore } from '../src/main/prompter/script-docs';
 import type { DocFetchResult } from '../src/main/prompter/doc-source';
 import { bootstrapProfiles, syncActiveProfileUrlPresets, syncActiveProfileScriptDocs, getActiveMarker } from '../src/main/profiles/bootstrap';
+import { wireOutputClaimsPersistence } from '../src/main/profiles/output-claims-sync';
 import { profileRuntimeStatePath } from '../src/main/profiles/paths';
 import { wireRuntimePersistence } from '../src/main/runtime-persistence';
 import type { StateStore } from '../src/main/state';
@@ -137,6 +138,13 @@ export function createFullServer(opts: FullServerTestOpts) {
     getTransportEngine: () => transportEngineRef,
     scriptDocsStore: scriptDocs,
     fetchDoc: opts.fetchDoc,
+  });
+
+  // Spec 25: restore the profile's output claims, then save them on change (as src/main/index.ts does).
+  wireOutputClaimsPersistence({
+    store: opts.store,
+    paths: boot.paths,
+    getActiveProfileId: () => getActiveMarker(boot.paths)?.id ?? boot.activeId,
   });
 
   const server = createServer({

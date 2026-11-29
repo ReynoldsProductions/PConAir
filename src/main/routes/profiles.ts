@@ -24,6 +24,7 @@ import {
   findBackupFile,
   createNewProfile,
 } from '../profiles/bootstrap';
+import { validateOutputClaims } from '../profiles/output-claims';
 import { buildProfileExportZip, confirmProfileImport, stageProfileZipImport, sweepImportStaging } from '../profiles/bundle-zip';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 512 * 1024 * 1024 } });
@@ -147,6 +148,14 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
     delete (body as { adminPinHash?: unknown }).adminPinHash;
     delete (body as { id?: unknown }).id;
     delete (body as { schemaVersion?: unknown }).schemaVersion;
+    if (body.outputClaims !== undefined) {
+      const claims = validateOutputClaims(body.outputClaims);
+      if (!claims.ok) {
+        res.status(400).json({ error: { code: 'INVALID_MODE', message: claims.errors.join('; ') } });
+        return;
+      }
+      body.outputClaims = claims.value;
+    }
     const next = patchShowProfile(cur, body);
     writeProfile(d.paths, next, 'automatic');
     if (req.params.profileId === d.getActiveProfileId() && body.urlPresets) {

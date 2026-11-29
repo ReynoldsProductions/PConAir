@@ -32,6 +32,7 @@ import { createActionDispatcher } from './action-dispatch';
 import { renderCueToPng, renderLowerThirdCardToPng } from './l3/cue-renderer';
 import { wireRuntimePersistence } from './runtime-persistence';
 import { snapshotDisplays } from './displays';
+import { wireOutputClaimsPersistence } from './profiles/output-claims-sync';
 import { bootstrapProfiles, parseProfileCliArg, getActiveMarker, loadProfile, syncActiveProfileUrlPresets, syncActiveProfileScriptDocs, clearIpAllowlistForActiveProfile } from './profiles/bootstrap';
 import { bootstrapGraphicsPresets } from './graphics/bootstrap-presets';
 import { profileRuntimeStatePath } from './profiles/paths';
@@ -222,6 +223,14 @@ async function main() {
       enabled: appSettings.prompterEnabled,
       host: appSettings.prompterHost,
     },
+  });
+
+  // Spec 25: restore output claims from the active profile (after the prompter
+  // state above was reset), then save them back on change.
+  wireOutputClaimsPersistence({
+    store,
+    paths: boot.paths,
+    getActiveProfileId: () => getActiveMarker(boot.paths)?.id ?? boot.activeId,
   });
 
   const tunnelManager = createTunnelManager({
