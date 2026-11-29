@@ -110,8 +110,8 @@ interface SlidesSlice {
   deckUrl: string | null;
   backupLoaded: boolean;
   notes: string;
-  thumbnailCurrent: string | null;
-  thumbnailNext: string | null;
+  thumbnailCurrentRev: number;
+  thumbnailNextRev: number;
   offlineMode: boolean;
   cacheWarmed: boolean;
 }
@@ -148,6 +148,15 @@ function setMsg(text: string): void {
   $('slides-msg').textContent = text;
 }
 
+/** Point an <img> at the host-served thumbnail; only touches src when the revision changes. */
+function setThumb(img: HTMLImageElement, which: 'current' | 'next', rev: number): void {
+  const want = String(rev);
+  if (img.dataset.rev === want) return;
+  img.dataset.rev = want;
+  if (rev) img.src = `/api/slides/thumbnail/${which}?rev=${rev}`;
+  else img.removeAttribute('src');
+}
+
 function renderSlides(slides: SlidesSlice | null): void {
   lastSlides = slides;
   const loaded = slides !== null && !slides.isLoading;
@@ -166,10 +175,11 @@ function renderSlides(slides: SlidesSlice | null): void {
   ($('btn-next') as HTMLButtonElement).disabled = !loaded || slides.slideIndex >= slides.slideCount - 1;
 
   const strip = $('slide-strip');
-  const hasThumb = Boolean(slides?.thumbnailCurrent || slides?.thumbnailNext);
-  strip.hidden = !hasThumb;
-  ($('thumb-current') as HTMLImageElement).src = slides?.thumbnailCurrent ?? '';
-  ($('thumb-next') as HTMLImageElement).src = slides?.thumbnailNext ?? '';
+  const curRev = slides?.thumbnailCurrentRev ?? 0;
+  const nextRev = slides?.thumbnailNextRev ?? 0;
+  strip.hidden = !(curRev || nextRev);
+  setThumb($('thumb-current') as HTMLImageElement, 'current', curRev);
+  setThumb($('thumb-next') as HTMLImageElement, 'next', nextRev);
 
   $('offline-chip').hidden = !(slides?.offlineMode && slides.cacheWarmed);
   $('backup-chip').hidden = !slides?.backupLoaded;

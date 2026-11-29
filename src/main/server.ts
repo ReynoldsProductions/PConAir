@@ -545,13 +545,25 @@ export function createServer(deps: ServerDeps) {
     ws.on('close', () => readingTracker.remove(id, Date.now()));
   }
 
+  // Trailing-edge debounce: a burst of connects/disconnects (e.g. dozens of
+  // players reconnecting after a network blip) produces ONE state write, hence
+  // one broadcast to every socket (spec 25 §3.6). The count is read when the
+  // timer fires, so it is always current.
+  const CLIENT_COUNT_DEBOUNCE_MS = 1000;
+  let clientCountTimer: ReturnType<typeof setTimeout> | null = null;
+  let serverClosed = false;
+
   function touchWebSocketClientCount(): void {
-    store.setState({
-      connectionStatus: {
-        ...store.getState().connectionStatus,
-        webSocketClients: wss.clients.size,
-      },
-    });
+    if (clientCountTimer || serverClosed) return;
+    clientCountTimer = setTimeout(() => {
+      clientCountTimer = null;
+      store.setState({
+        connectionStatus: {
+          ...store.getState().connectionStatus,
+          webSocketClients: wss.clients.size,
+        },
+      });
+    }, CLIENT_COUNT_DEBOUNCE_MS);
   }
 
   wss.on('connection', (ws, req) => {
@@ -839,6 +851,11 @@ export function createServer(deps: ServerDeps) {
   }
 
   function close(): Promise<void> {
+    serverClosed = true;
+    if (clientCountTimer) {
+      clearTimeout(clientCountTimer);
+      clientCountTimer = null;
+    }
     transportEngine?.dispose();
     dataSourcePoller?.dispose();
     return new Promise((resolve, reject) => {
