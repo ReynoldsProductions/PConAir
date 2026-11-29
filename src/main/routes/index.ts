@@ -13,6 +13,7 @@ import { createGscCompatRouter } from './gsc-compat';
 import { createTunnelRouter } from './tunnel';
 import { createStageTimerRouter, type StageTimerRouterDeps } from './stagetimer';
 import { createRenderRouter } from './render';
+import { createPlayerShellRouter } from './player-shell';
 import { createPackagesRouter } from './packages';
 import type { PackageHub } from '../packages/state-hub';
 import type { PresenceRegistry } from '../packages/presence';
@@ -260,6 +261,8 @@ export function mountRoutes(app: Express, s: RouteServices): void {
   // GSC Companion module compat — cookie-less, IP-allowlist-gated (see gsc-compat.ts)
   app.use('/api', createGscCompatRouter(s.store));
   app.use(createRenderRouter(s.store, s.auth));
+  // Tier 1 network output shell (spec 25): public like the render pages.
+  app.use(createPlayerShellRouter());
   if (s.packageHub && s.transportEngine) {
     app.use(
       createPackagesRouter({
