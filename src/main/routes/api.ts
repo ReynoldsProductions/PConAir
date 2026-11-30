@@ -1,8 +1,10 @@
 import { parseWebrtcOrigins } from '../../shared/webrtc-sources';
 import { Router, Request, Response } from 'express';
-import { computePlayerAssignments } from '../players/assignments';
+import { computePlayerAssignments, streamCapOverflow } from '../players/assignments';
 import { listClaims } from '../players/claims';
-import { parsePlayerOutputId } from '../../shared/players';
+import { keepIceCredentials, maskStreamSettings, parsePlayerStreamSettings } from '../players/rtc-messages';
+import { DEFAULT_PLAYER_STREAM_SETTINGS, STREAM_SHOWING_PREFIX, parsePlayerOutputId } from '../../shared/players';
+import type { PlayerAssignment } from '../players/types';
 import { randomUUID } from 'crypto';
 import os from 'os';
 import type { StateStore } from '../state';
@@ -45,6 +47,45 @@ export interface CreateApiRouterDeps {
 
 function instKey(instance: ABInstance): 'instanceA' | 'instanceB' {
   return instance === 'A' ? 'instanceA' : 'instanceB';
+}
+
+function describeAssignment(a: PlayerAssignment | null): string | null {
+  if (!a) return null;
+  if (a.kind === 'stream') return a.streamId ? `${STREAM_SHOWING_PREFIX}${a.streamId}` : null;
+  return a.url;
+}
+
+/** Spec 25 §3.12: host streams for the Health dashboard, with plain-language warnings. */
+function streamsHealth(state: AppState) {
+  const hs = state.hostStreams;
+  const warnings: string[] = [];
+  const overflow = streamCapOverflow(state);
+  if (overflow.length > 0) {
+    warnings.push(
+      `Direct-peer cap (${hs.maxDirectPeers}) reached: ${overflow.join(', ')} ` +
+        `${overflow.length === 1 ? 'shows' : 'show'} the snapshot instead of the stream. ` +
+        'Each direct peer is one video encode on the host; raise playerStreams.maxDirectPeers only if the host has headroom.'
+    );
+  }
+  const wantsStream = (['slides', 'url'] as const).some((t) => (state.renderOutputs[t]?.claimedOutput ?? '').startsWith('player:'));
+  if (hs.enabled && wantsStream && !hs.publisherConnected) {
+    warnings.push('Streaming is on but the host capture page is not connected: Slides and URLs on players show the snapshot.');
+  }
+  for (const s of Object.values(hs.streams)) {
+    if (s.error) warnings.push(`Stream ${s.id}: ${s.error}`);
+  }
+  return {
+    enabled: hs.enabled,
+    publisherConnected: hs.publisherConnected,
+    maxDirectPeers: hs.maxDirectPeers,
+    maxBitrateKbps: hs.maxBitrateKbps,
+    fps: hs.fps,
+    list: Object.values(hs.streams).map((s) => ({
+      id: s.id, live: s.live, width: s.width, height: s.height, fps: s.fps, peers: s.peers, bitrateKbps: s.bitrateKbps, error: s.error,
+    })),
+    overCap: overflow,
+    warnings,
+  };
 }
 
 export function createApiRouter(deps: CreateApiRouterDeps): Router {
@@ -189,10 +230,12 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
           label: o.label,
           fps: o.fps,
           showing: o.showing,
-          assigned:
-            assignments.get(p.id)?.find((a) => a.index === o.index)?.assignment?.url ?? null,
+          assigned: describeAssignment(assignments.get(p.id)?.find((a) => a.index === o.index)?.assignment ?? null),
+          // Spec 25 §3.12: what a streamed output decodes, as the player reports it.
+          received: o.received ?? undefined,
         })),
       })),
+      streams: streamsHealth(state),
     });
   });
 
@@ -437,6 +480,7 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
       launchAtLogin: s.launchAtLogin,
       allowPlayersViaTunnel: s.allowPlayersViaTunnel,
       webrtcAllowedOrigins: s.webrtcAllowedOrigins,
+      playerStreams: maskStreamSettings(s.playerStreams),
       director: {
         offices: s.director.offices.map((o) => ({
           id: o.id,
@@ -466,6 +510,17 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
         return;
       }
       patch.webrtcAllowedOrigins = parsed.origins;
+    }
+    if (body.playerStreams !== undefined && body.playerStreams !== null && typeof body.playerStreams === 'object') {
+      const incoming = body.playerStreams as Record<string, unknown>;
+      const current = getAppSettings ? getAppSettings().playerStreams : DEFAULT_PLAYER_STREAM_SETTINGS;
+      patch.playerStreams = parsePlayerStreamSettings(
+        {
+          ...incoming,
+          ...(Array.isArray(incoming.iceServers) ? { iceServers: keepIceCredentials(incoming.iceServers, current.iceServers) } : {}),
+        },
+        current
+      );
     }
     if (body.director !== undefined) {
       const raw = body.director as { offices?: unknown };
@@ -497,6 +552,7 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
       launchAtLogin: next.launchAtLogin,
       allowPlayersViaTunnel: next.allowPlayersViaTunnel,
       webrtcAllowedOrigins: next.webrtcAllowedOrigins,
+      playerStreams: maskStreamSettings(next.playerStreams),
       director: {
         offices: next.director.offices.map((o) => ({
           id: o.id,

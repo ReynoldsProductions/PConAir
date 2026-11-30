@@ -95,6 +95,24 @@
   }
 
   // src/shared/players.ts
+  var DEFAULT_PLAYER_STREAM_SETTINGS = Object.freeze({
+    enabled: true,
+    maxBitrateKbps: 6e3,
+    fps: 30,
+    maxDirectPeers: 4,
+    iceServers: []
+  });
+  function makeHostStreamsState() {
+    const d = DEFAULT_PLAYER_STREAM_SETTINGS;
+    return {
+      enabled: d.enabled,
+      maxDirectPeers: d.maxDirectPeers,
+      maxBitrateKbps: d.maxBitrateKbps,
+      fps: d.fps,
+      publisherConnected: false,
+      streams: {}
+    };
+  }
   var PAIRING_CODE_TTL_MS = 10 * 6e4;
   function makePlayersState() {
     return {};
@@ -153,6 +171,7 @@
     prompter: makePrompterState(),
     prompterReading: makePrompterReadingState(),
     players: makePlayersState(),
+    hostStreams: makeHostStreamsState(),
     graphics: { scoreboard: null, lowerThirds: { left: null, right: null } },
     camera: makeCameraState()
   };

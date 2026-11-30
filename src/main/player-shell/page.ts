@@ -17,6 +17,16 @@
  *   ?idle=black|slate|code   what to show when unassigned (default black)
  *   ?lost=black&lostAfter=N  go black N s after the host connection is lost
  *                            (default: hold the last frame forever)
+ *
+ * Host streams (spec 25 §3.12, `assign { kind: 'stream', streamId }`): the
+ * host offers a WebRTC peer connection over the player socket (`rtc_offer`,
+ * answered with `rtc_answer`, trickle `rtc_ice` both ways) and the shell plays
+ * it in a full-viewport muted `<video playsinline>`. Same no-blank-frame rule
+ * as pages: the new video swaps in only after its first decoded frame
+ * (`requestVideoFrameCallback`, or `loadeddata` without it). Every offer is a
+ * fresh peer connection on a fresh video element, so when a connection fails
+ * the old element keeps its last frame on screen (hold, §3.4) until the host
+ * re-offers and the new one decodes.
  */
 import { PLAYER_HEARTBEAT_MS, PLAYER_SESSION_PATH, PLAYER_SESSION_TOKEN_HEADER } from '../../shared/players';
 
@@ -27,6 +37,10 @@ const PLAYER_CSS = String.raw`
   iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
   iframe[data-state="live"] { z-index: 1; }
   iframe[data-state="pending"] { z-index: 0; visibility: hidden; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  video[data-state="live"] { z-index: 1; }
+  /* Under the live layer (or the idle layer) but still rendered, so it decodes and reports frames. */
+  video[data-state="pending"] { z-index: 0; }
   .layer { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: #000; }
   body[data-view="pairing"] #pair { display: flex; z-index: 2; }
   body[data-view="idle"] #idle { display: flex; z-index: 2; }
@@ -63,6 +77,8 @@ const PLAYER_SCRIPT = String.raw`
   var SESSION_PATH = '__SESSION_PATH__';
   var SESSION_HEADER = '__SESSION_HEADER__';
   var SESSION_REFRESH_MS = 6 * 60 * 60 * 1000;
+  var STREAM_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+  var STREAM_PREFIX = 'stream:';
 
   function create(env) {
     var win = env.win;
@@ -108,8 +124,10 @@ const PLAYER_SCRIPT = String.raw`
     var pairTimer = null;
     var idleCodeAsked = false;
     var idleCode = '';
-    var live = null;           // { el, url, key }
-    var pending = null;        // { el, url, key, timer }
+    var live = null;           // { el, url, key } (+ kind 'stream', streamId, pc for a stream)
+    var pending = null;        // { el, url, key, timer } (same)
+    var RTCPC = env.RTCPeerConnection || win.RTCPeerConnection || null;
+    var videoFrames = [];      // presented-frame timestamps of the live stream video
     var frameTimes = [];       // rAF timestamps within the rolling window
     var sessionTimer = null;   // periodic session-cookie refresh
 
@@ -157,9 +175,16 @@ const PLAYER_SCRIPT = String.raw`
       }
     }
 
+    function disposeEntry(e) {
+      if (!e) return;
+      if (e.pc) { try { e.pc.close(); } catch (err) { /* already closed */ } e.pc = null; }
+      if (e.kind === 'stream') { try { e.el.srcObject = null; } catch (err) { /* jsdom */ } }
+      e.el.remove();
+    }
+
     function goIdle() {
       dropPending();
-      if (live) { live.el.remove(); live = null; }
+      if (live) { disposeEntry(live); live = null; }
       idleCodeAsked = false; idleCode = '';
       renderIdle();
       setView('idle');
@@ -355,10 +380,39 @@ const PLAYER_SCRIPT = String.raw`
       return Math.round((n / (span / 1000)) * 10) / 10;
     }
 
+    function videoFps() {
+      var now = env.now();
+      var cut = now - FPS_WINDOW_MS;
+      while (videoFrames.length && videoFrames[0] <= cut) videoFrames.shift();
+      if (videoFrames.length < 2) return null;
+      var span = now - videoFrames[0];
+      if (span < 500) return null;
+      return Math.round(((videoFrames.length - 1) / (span / 1000)) * 10) / 10;
+    }
+
+    // Without requestVideoFrameCallback, count decoded frames from getVideoPlaybackQuality().
+    var vpq = null;            // { el, frames, at }
+    function playbackQualityFps(el) {
+      if (typeof el.getVideoPlaybackQuality !== 'function') return null;
+      var q = el.getVideoPlaybackQuality();
+      var t = env.now();
+      var prev = vpq;
+      vpq = { el: el, frames: q.totalVideoFrames - (q.droppedVideoFrames || 0), at: t };
+      if (!prev || prev.el !== el || t <= prev.at) return null;
+      return Math.round(((vpq.frames - prev.frames) / ((t - prev.at) / 1000)) * 10) / 10;
+    }
+
     function heartbeat() {
       hbSeq++;
       // A cross-origin frame can't be measured from here (and our own rAF rate says nothing about it): fps is null for links.
-      send({ type: 'heartbeat', seq: hbSeq, outputs: [{ index: OUTPUT, fps: live && live.link ? null : measuredFps(), showing: live ? live.url : null }] });
+      var out = { index: OUTPUT, fps: live && live.link ? null : measuredFps(), showing: live ? live.url : null };
+      if (live && live.kind === 'stream') {
+        var v = live.el;
+        var fps = typeof v.requestVideoFrameCallback === 'function' ? videoFps() : playbackQualityFps(v);
+        out.fps = fps;
+        out.received = v.videoWidth > 0 ? { width: v.videoWidth, height: v.videoHeight, fps: fps } : null;
+      }
+      send({ type: 'heartbeat', seq: hbSeq, outputs: [out] });
     }
 
     // ---- host messages -------------------------------------------------
@@ -368,6 +422,8 @@ const PLAYER_SCRIPT = String.raw`
         case 'identify': onIdentify(msg); break;
         case 'reload': onReload(msg); break;
         case 'revoked': onRevoked(); break;
+        case 'rtc_offer': onRtcOffer(msg); break;
+        case 'rtc_ice': onRtcIce(msg); break;
         default: break; // heartbeat_ack and unknown types
       }
     }
@@ -391,7 +447,7 @@ const PLAYER_SCRIPT = String.raw`
     function dropPending() {
       if (!pending) return;
       clearTimer(pending.timer);
-      pending.el.remove();
+      disposeEntry(pending);
       pending = null;
     }
 
@@ -433,9 +489,161 @@ const PLAYER_SCRIPT = String.raw`
       return rest.slice(0, qAt) + (kept.length ? '?' + kept.join('&') : '') + hash;
     }
 
+    // ---- host streams (spec 25 §3.12) ----------------------------------
+    function onStreamAssign(msg) {
+      var id = msg.streamId;
+      if (typeof id !== 'string' || !STREAM_RE.test(id)) {
+        sendError(OUTPUT, 'rejected stream assignment: bad stream id');
+        return;
+      }
+      var key = 'stream\n' + id;
+      if (pending && pending.key === key) return;
+      if (!pending && live && live.key === key) {
+        send({ type: 'ready', index: OUTPUT, url: live.url });
+        return;
+      }
+      dropPending();
+      pending = newStreamEntry(id);
+    }
+
+    function newStreamEntry(id) {
+      var el = doc.createElement('video');
+      el.dataset.state = 'pending';
+      el.muted = true;
+      el.defaultMuted = true;
+      el.autoplay = true;
+      el.playsInline = true;
+      el.setAttribute('muted', '');
+      el.setAttribute('autoplay', '');
+      el.setAttribute('playsinline', '');
+      el.setAttribute('disablepictureinpicture', '');
+      var e = { kind: 'stream', el: el, url: STREAM_PREFIX + id, key: 'stream\n' + id, streamId: id, pc: null, timer: null, cands: [], remoteSet: false };
+      // A stream that never decodes is reported, but nothing is swapped in:
+      // whatever is on screen (the last frame, or idle) holds.
+      e.timer = env.setTimeout(function () {
+        if (pending === e) sendError(OUTPUT, 'stream ' + id + ' did not deliver a frame within ' + (READY_TIMEOUT_MS / 1000) + 's');
+      }, READY_TIMEOUT_MS);
+      els.frames.appendChild(el);
+      return e;
+    }
+
+    function cleanIceServers(list) {
+      var out = [];
+      if (!Array.isArray(list)) return out;
+      for (var i = 0; i < list.length && out.length < 8; i++) {
+        var s = list[i];
+        if (!s || (typeof s.urls !== 'string' && !Array.isArray(s.urls))) continue;
+        var o = { urls: s.urls };
+        if (typeof s.username === 'string') o.username = s.username;
+        if (typeof s.credential === 'string') o.credential = s.credential;
+        out.push(o);
+      }
+      return out;
+    }
+
+    function onFirstFrame(e) {
+      var v = e.el;
+      var done = false;
+      function fire() {
+        if (done) return;
+        done = true;
+        if (pending === e) swap(true);
+        trackFrames(e);
+      }
+      if (typeof v.requestVideoFrameCallback === 'function') v.requestVideoFrameCallback(function () { fire(); });
+      else v.addEventListener('loadeddata', fire);
+    }
+
+    function trackFrames(e) {
+      var v = e.el;
+      if (typeof v.requestVideoFrameCallback !== 'function') return;
+      function cb() {
+        if (live !== e) return;  // stops once replaced
+        videoFrames.push(env.now());
+        v.requestVideoFrameCallback(cb);
+      }
+      v.requestVideoFrameCallback(cb);
+    }
+
+    function onRtcOffer(msg) {
+      if (msg.index !== OUTPUT || typeof msg.sdp !== 'string' || typeof msg.streamId !== 'string') return;
+      var target = null;
+      if (pending && pending.kind === 'stream' && pending.streamId === msg.streamId) {
+        target = pending;
+        if (target.pc) { try { target.pc.close(); } catch (err) { /* closed */ } target.pc = null; target.cands = []; target.remoteSet = false; }
+      } else if (!pending && live && live.kind === 'stream' && live.streamId === msg.streamId) {
+        // Re-offer (connection lost, host restarted capture): a fresh element
+        // underneath, while the live one holds its last frame.
+        target = pending = newStreamEntry(msg.streamId);
+      } else {
+        return; // stale: not what this output is assigned
+      }
+      if (!RTCPC) { sendError(OUTPUT, 'this browser has no WebRTC (RTCPeerConnection)'); return; }
+      var e = target;
+      var pc;
+      try {
+        pc = new RTCPC({ iceServers: cleanIceServers(msg.iceServers), bundlePolicy: 'max-bundle' });
+      } catch (err) {
+        sendError(OUTPUT, 'could not create a peer connection: ' + (err && err.message));
+        return;
+      }
+      e.pc = pc;
+      var sid = msg.streamId;
+      pc.ontrack = function (ev) {
+        if (e.pc !== pc) return;
+        var stream = (ev.streams && ev.streams[0]) || null;
+        if (!stream && win.MediaStream) stream = new win.MediaStream([ev.track]);
+        e.el.srcObject = stream;
+        onFirstFrame(e);
+        try {
+          var p = e.el.play();
+          if (p && typeof p.catch === 'function') p.catch(function () { /* autoplay retried by the attribute */ });
+        } catch (err) { /* jsdom: not implemented */ }
+      };
+      pc.onicecandidate = function (ev) {
+        if (e.pc !== pc) return;
+        var c = ev.candidate;
+        send({ type: 'rtc_ice', index: OUTPUT, streamId: sid, candidate: c ? { candidate: c.candidate, sdpMid: c.sdpMid === undefined ? null : c.sdpMid, sdpMLineIndex: c.sdpMLineIndex === undefined ? null : c.sdpMLineIndex } : null });
+      };
+      pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp })
+        .then(function () {
+          if (e.pc !== pc) return null;
+          e.remoteSet = true;
+          var queued = e.cands; e.cands = [];
+          for (var i = 0; i < queued.length; i++) pc.addIceCandidate(queued[i]).catch(function () { /* bad candidate */ });
+          return pc.createAnswer();
+        })
+        .then(function (answer) {
+          if (!answer || e.pc !== pc) return null;
+          return pc.setLocalDescription(answer).then(function () {
+            if (e.pc !== pc) return;
+            var sdp = (pc.localDescription && pc.localDescription.sdp) || answer.sdp;
+            send({ type: 'rtc_answer', index: OUTPUT, streamId: sid, sdp: sdp });
+          });
+        })
+        .catch(function (err) {
+          if (e.pc === pc) sendError(OUTPUT, 'stream negotiation failed: ' + (err && err.message));
+        });
+    }
+
+    function onRtcIce(msg) {
+      if (msg.index !== OUTPUT || typeof msg.streamId !== 'string') return;
+      var e = null;
+      if (pending && pending.kind === 'stream' && pending.streamId === msg.streamId && pending.pc) e = pending;
+      else if (live && live.kind === 'stream' && live.streamId === msg.streamId && live.pc) e = live;
+      if (!e) return;
+      var c = msg.candidate;
+      if (c === null || c === undefined) return; // end of candidates: nothing to add
+      if (typeof c !== 'object' || typeof c.candidate !== 'string') return;
+      var init = { candidate: c.candidate, sdpMid: c.sdpMid === undefined ? null : c.sdpMid, sdpMLineIndex: c.sdpMLineIndex === undefined ? null : c.sdpMLineIndex };
+      if (!e.remoteSet) { e.cands.push(init); return; }
+      e.pc.addIceCandidate(init).catch(function () { /* bad candidate */ });
+    }
+
     function onAssign(msg) {
       if (msg.index !== OUTPUT) return;
       var kind = msg.kind || 'page';
+      if (kind === 'stream') { onStreamAssign(msg); return; }
       var link = kind === 'webrtc-link';
       if (kind !== 'page' && !link) {
         goIdle();
@@ -499,7 +707,8 @@ const PLAYER_SCRIPT = String.raw`
       var old = live;
       p.el.dataset.state = 'live';
       live = p;
-      if (old) old.el.remove();
+      if (old) disposeEntry(old);
+      if (p.kind === 'stream') { videoFrames = []; vpq = null; }
       setView('content');
       if (announce) send({ type: 'ready', index: OUTPUT, url: p.url });
     }
@@ -525,6 +734,7 @@ const PLAYER_SCRIPT = String.raw`
 
     function onReload(msg) {
       if (msg.index !== undefined && msg.index !== OUTPUT) return;
+      if (live && live.kind === 'stream') return; // the host re-offers a fresh connection instead
       var f = live ? live.el : null;
       if (!f) return;
       try { f.contentWindow.location.reload(); } catch (e) { f.setAttribute('src', f.getAttribute('src')); }
@@ -542,7 +752,7 @@ const PLAYER_SCRIPT = String.raw`
       token = null;
       els.cover.hidden = true;
       dropPending();
-      if (live) { live.el.remove(); live = null; }
+      if (live) { disposeEntry(live); live = null; }
       stopped = false;
       pair();
     }
@@ -577,6 +787,7 @@ const PLAYER_SCRIPT = String.raw`
       raf: window.requestAnimationFrame.bind(window),
       now: function () { return Date.now(); },
       reload: function () { window.location.reload(); },
+      RTCPeerConnection: window.RTCPeerConnection,
     }).start();
   }
 })();

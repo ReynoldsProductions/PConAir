@@ -401,7 +401,7 @@ describe('assignment', () => {
     expect(hb.outputs[0].showing).toBeNull();
   });
 
-  it.each(['stream'])('treats kind %s as idle and reports unsupported', async (kind) => {
+  it.each(['bogus'])('treats kind %s as idle and reports unsupported', async (kind) => {
     const b = await bootPaired();
     b.sock().host({ type: 'assign', index: 0, kind, url: 'https://vdo.ninja/?view=x', streamId: 's' });
     expect(b.frames()).toHaveLength(0);

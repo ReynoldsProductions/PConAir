@@ -3,6 +3,8 @@ import path from 'path';
 import type { CameraOutputMode } from '../shared/types';
 import { DEFAULT_WEBRTC_ALLOWED_ORIGINS, parseWebrtcOrigins } from '../shared/webrtc-sources';
 import { parsePairedPlayerRecords, type PairedPlayerRecord } from './players/registry';
+import { parsePlayerStreamSettings } from './players/rtc-messages';
+import { DEFAULT_PLAYER_STREAM_SETTINGS, type PlayerStreamSettings } from '../shared/players';
 
 /**
  * App-level settings that must be known before the Express server starts
@@ -76,6 +78,12 @@ export interface AppSettings {
    * `http://192.168.1.22:8900`.
    */
   webrtcAllowedOrigins: string[];
+  /**
+   * Spec 25 §3.12: host streams of Slides and URLs to players (on by default,
+   * 6 Mbps, 30 fps, 4 direct peers, no ICE servers = host candidates only).
+   * `iceServers` may hold TURN credentials, so it never goes into AppState.
+   */
+  playerStreams: PlayerStreamSettings;
 }
 
 export interface DirectorOffice {
@@ -121,6 +129,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = Object.freeze({
   players: [],
   allowPlayersViaTunnel: false,
   webrtcAllowedOrigins: [...DEFAULT_WEBRTC_ALLOWED_ORIGINS],
+  playerStreams: DEFAULT_PLAYER_STREAM_SETTINGS,
 });
 
 /** A stored list that fails validation falls back rather than opening the allowlist. */
@@ -247,6 +256,7 @@ export function loadAppSettings(filePath: string): AppSettings {
     players: parsePairedPlayerRecords(obj.players),
     allowPlayersViaTunnel: obj.allowPlayersViaTunnel === true,
     webrtcAllowedOrigins: loadWebrtcOrigins(obj.webrtcAllowedOrigins),
+    playerStreams: parsePlayerStreamSettings(obj.playerStreams),
   };
 }
 
@@ -278,6 +288,9 @@ export function saveAppSettings(filePath: string, patch: AppSettingsPatch): AppS
     allowPlayersViaTunnel:
       typeof patch.allowPlayersViaTunnel === 'boolean' ? patch.allowPlayersViaTunnel : current.allowPlayersViaTunnel,
     webrtcAllowedOrigins: patch.webrtcAllowedOrigins !== undefined ? loadWebrtcOrigins(patch.webrtcAllowedOrigins, current.webrtcAllowedOrigins) : current.webrtcAllowedOrigins,
+    // A partial patch merges into the current settings, clamped and validated.
+    playerStreams:
+      patch.playerStreams !== undefined ? parsePlayerStreamSettings(patch.playerStreams, current.playerStreams) : current.playerStreams,
   };
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp`;

@@ -1,6 +1,6 @@
 // AppState — the single source of truth for all runtime state.
 // Matches specs/02-api-state-contract.md §1.1
-import type { PlayersState } from './players';
+import type { HostStreamsState, PlayersState } from './players';
 import type { WebrtcSource } from './webrtc-sources';
 
 export type Mode = 'slides' | 'url' | 'media-library' | 'camera' | 'idle';
@@ -544,6 +544,8 @@ export interface AppState {
   prompterReading: PrompterReadingState;
   /** Paired network players (spec 25), keyed by device-owned playerId. */
   players: PlayersState;
+  /** Host streams to players (spec 25 §3.12): capture state per stream. No ICE credentials. */
+  hostStreams: HostStreamsState;
   graphics: GraphicsState;
   camera: CameraState;
 }
