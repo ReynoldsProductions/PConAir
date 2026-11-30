@@ -38,8 +38,11 @@ import type { GetPlayerAssignments, PlayerAssignment, PlayerHub } from './types'
 import type { PlayerRegistry } from './registry';
 import type { OutputTicketStore } from './tickets';
 import { isSameOriginPath, parsePlayerMsg } from './messages';
+import type { StreamHubHooks } from './streams';
 
 export const PLAYER_MAX_MESSAGE_BYTES = 8 * 1024;
+/** rtc_answer carries an SDP (spec 25 §3.12), so it alone may be larger. */
+export const PLAYER_MAX_RTC_MESSAGE_BYTES = 20 * 1024;
 export const PLAYER_STATE_THROTTLE_MS = 5000;
 const TICK_MS = 1000;
 const DEGRADED_SILENCE_MS = PLAYER_HEARTBEAT_MS * PLAYER_DEGRADED_MISSED_HEARTBEATS + PLAYER_HEARTBEAT_MS / 2;
@@ -79,6 +82,8 @@ export interface PlayerHubDeps {
   log?: (msg: string) => void;
   /** After revoke or a hardware swap kicked the player: close its ticketed render sockets. */
   onPlayerKicked?: (playerId: string) => void;
+  /** Host streams (spec 25 §3.12): told about stream assignments and given the players' WebRTC messages. */
+  streams?: StreamHubHooks;
 }
 
 export interface PlayerHubInternal extends PlayerHub {
@@ -91,6 +96,8 @@ export interface PlayerHubInternal extends PlayerHub {
   info(playerId: string): PlayerInfo | null;
   rttMs(playerId: string): number | null;
   isPlayerSocket(ws: unknown): boolean;
+  /** Send to a connected, helloed player (WebRTC signalling); false if it isn't. */
+  sendToPlayer(playerId: string, msg: HostMsg): boolean;
   tick(): void;
   dispose(): void;
 }
@@ -144,8 +151,14 @@ function isMajorChange(a: PlayerInfo | undefined, b: PlayerInfo | undefined): bo
     a.appVersion !== b.appVersion || !sameOutputs(a.outputs, b.outputs);
 }
 
+function sameReceived(a: PlayerOutput['received'], b: PlayerOutput['received']): boolean {
+  if (!a || !b) return (a ?? null) === (b ?? null);
+  return a.width === b.width && a.height === b.height && a.fps === b.fps;
+}
+
 function isMinorChange(a: PlayerInfo, b: PlayerInfo): boolean {
-  return a.rttMs !== b.rttMs || a.lastSeenAt !== b.lastSeenAt || a.outputs.some((o, i) => o.fps !== b.outputs[i]?.fps);
+  return a.rttMs !== b.rttMs || a.lastSeenAt !== b.lastSeenAt ||
+    a.outputs.some((o, i) => o.fps !== b.outputs[i]?.fps || !sameReceived(o.received, b.outputs[i]?.received));
 }
 
 export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
@@ -220,6 +233,12 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
     if (c.ws.readyState === WS_OPEN) c.ws.send(JSON.stringify(msg));
   }
 
+  /** Send an assign, then tell the stream coordinator (after, so the offer follows the assign on the wire). */
+  function deliver(c: Conn, index: number, msg: HostMsg): void {
+    send(c, msg);
+    if (msg.type === 'assign') deps.streams?.onAssign(c.playerId, index, msg.kind === 'stream' ? msg.streamId ?? null : null);
+  }
+
   function buildAssign(playerId: string, index: number, a: PlayerAssignment | null): HostMsg {
     if (a && a.kind === 'page' && isSameOriginPath(a.url)) {
       return { type: 'assign', index, url: a.url, kind: 'page', ticket: tickets.issue(playerId, index, a.url) };
@@ -245,10 +264,10 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
     for (const { index, assignment } of Array.isArray(list) ? list : []) {
       if (!Number.isInteger(index) || index < 0 || index >= MAX_PLAYER_OUTPUTS || covered.has(index)) continue;
       covered.add(index);
-      send(c, buildAssign(c.playerId, index, assignment));
+      deliver(c, index, buildAssign(c.playerId, index, assignment));
     }
     for (const o of c.outputs) {
-      if (!covered.has(o.index)) send(c, buildAssign(c.playerId, o.index, null));
+      if (!covered.has(o.index)) deliver(c, o.index, buildAssign(c.playerId, o.index, null));
     }
   }
 
@@ -286,7 +305,12 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
       case 'heartbeat':
         c.lastHeartbeatAt = t;
         for (const r of msg.outputs) {
-          c.outputs = c.outputs.map((o) => (o.index === r.index ? { ...o, fps: r.fps, showing: r.showing } : o));
+          c.outputs = c.outputs.map((o) => {
+            if (o.index !== r.index) return o;
+            const next: PlayerOutput = { ...o, fps: r.fps, showing: r.showing };
+            if (r.received !== undefined) next.received = r.received;
+            return next;
+          });
         }
         send(c, { type: 'heartbeat_ack', seq: msg.seq, serverNow: t });
         refresh(c);
@@ -294,6 +318,10 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
       case 'ready':
         c.outputs = c.outputs.map((o) => (o.index === msg.index ? { ...o, showing: msg.url } : o));
         refresh(c);
+        return;
+      case 'rtc_answer':
+      case 'rtc_ice':
+        deps.streams?.fromPlayer(c.playerId, msg);
         return;
       case 'error':
         log(`[players] ${c.playerId} output ${msg.index} reported: ${msg.message.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200)}`);
@@ -303,7 +331,8 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
 
   function onMessage(c: Conn, data: RawData, isBinary: boolean): void {
     if (conns.get(c.playerId) !== c) return;
-    if (rawLength(data) > PLAYER_MAX_MESSAGE_BYTES) {
+    const length = rawLength(data);
+    if (length > PLAYER_MAX_RTC_MESSAGE_BYTES) {
       c.ws.close(PLAYER_CLOSE.tooBig, 'message too big');
       return;
     }
@@ -312,14 +341,20 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
       if (c.dropped >= MAX_DROPPED) c.ws.close(PLAYER_CLOSE.policy, 'rate limit');
       return;
     }
-    if (isBinary) return junk(c);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawText(data));
-    } catch {
-      return junk(c);
+    let parsed: unknown = null;
+    if (!isBinary) {
+      try {
+        parsed = JSON.parse(rawText(data));
+      } catch {
+        parsed = null;
+      }
     }
     const msg = parsePlayerMsg(parsed, c.helloed ? c.known : null);
+    // Only an SDP answer may use the larger rtc cap.
+    if (length > PLAYER_MAX_MESSAGE_BYTES && msg?.type !== 'rtc_answer') {
+      c.ws.close(PLAYER_CLOSE.tooBig, 'message too big');
+      return;
+    }
     if (!msg) return junk(c);
     handle(c, msg);
   }
@@ -327,6 +362,7 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
   function onClose(c: Conn): void {
     if (conns.get(c.playerId) !== c) return;
     conns.delete(c.playerId);
+    deps.streams?.onPlayerGone(c.playerId);
     setInfo(c.playerId, offlineInfo(c.playerId));
   }
 
@@ -338,6 +374,7 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
     const old = conns.get(ctx.playerId);
     if (old) {
       conns.delete(ctx.playerId);
+      deps.streams?.onPlayerGone(ctx.playerId);
       old.ws.close(PLAYER_CLOSE.replaced, 'replaced by a newer connection');
     }
     const t = now();
@@ -433,6 +470,7 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
     const c = conns.get(playerId);
     if (!c) return;
     conns.delete(playerId);
+    deps.streams?.onPlayerGone(playerId);
     if (notify) send(c, { type: 'revoked' });
     c.ws.close(PLAYER_CLOSE.revoked, 'revoked');
   }
@@ -449,7 +487,7 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
       if (!registry.has(playerId) || !validIndex(index)) return;
       const msg = buildAssign(playerId, index, assignment);
       const c = conns.get(playerId);
-      if (c?.helloed) send(c, msg);
+      if (c?.helloed) deliver(c, index, msg);
     },
     identify(playerId, seconds) {
       const c = conns.get(playerId);
@@ -460,7 +498,9 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
     },
     reload(playerId, index) {
       const c = conns.get(playerId);
-      if (c?.helloed && validIndex(index)) send(c, { type: 'reload', index });
+      if (!c?.helloed || !validIndex(index)) return;
+      send(c, { type: 'reload', index });
+      deps.streams?.renegotiate(playerId, index);
     },
     revoke(playerId) {
       dropConn(playerId, true);
@@ -484,6 +524,12 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
     info: (playerId) => infos.get(playerId) ?? null,
     rttMs: (playerId) => conns.get(playerId)?.rttMs ?? null,
     isPlayerSocket: (ws) => typeof ws === 'object' && ws !== null && playerSockets.has(ws),
+    sendToPlayer(playerId, msg) {
+      const c = conns.get(playerId);
+      if (!c?.helloed || c.ws.readyState !== WS_OPEN) return false;
+      send(c, msg);
+      return true;
+    },
     tick,
     dispose() {
       if (timer) clearInterval(timer);

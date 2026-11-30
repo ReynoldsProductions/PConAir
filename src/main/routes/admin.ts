@@ -83,11 +83,27 @@ const HEALTH_DASH_JS = `(function(){
       var tr=document.createElement('tr');
       cell(tr,p.name);cell(tr,p.id);cell(tr,p.status,'st-'+p.status);cell(tr,p.address);
       cell(tr,p.rttMs==null?null:p.rttMs+' ms');
-      cell(tr,p.outputs.map(function(o){return o.index+': '+(o.fps==null?'-':o.fps.toFixed(1))+' fps';}).join(', '));
+      cell(tr,p.outputs.map(function(o){var r=o.received;return o.index+': '+(o.fps==null?'-':o.fps.toFixed(1))+' fps'+(r?' (receiving '+r.width+'x'+r.height+(r.fps==null?'':' @ '+r.fps.toFixed(1))+')':'');}).join(', '));
       cell(tr,p.outputs.map(function(o){return o.index+': '+(o.showing||'idle')+(o.assigned&&o.assigned!==o.showing?' (assigned '+o.assigned+')':'');}).join(', '));
       cell(tr,p.lastSeenAt?new Date(p.lastSeenAt).toLocaleTimeString():null);
       body.appendChild(tr);
     });
+  }
+  function renderStreams(st){
+    var body=document.getElementById('streams-body');
+    var warn=document.getElementById('streams-warn');
+    var sum=document.getElementById('streams-summary');
+    if(!body||!st)return;
+    while(body.firstChild)body.removeChild(body.firstChild);
+    if(sum)sum.textContent=(st.enabled?'On':'Off')+' · capture page '+(st.publisherConnected?'connected':'not connected')+' · cap '+st.maxDirectPeers+' direct peers · '+st.maxBitrateKbps+' kbps · '+st.fps+' fps';
+    (st.list||[]).forEach(function(s){
+      var tr=document.createElement('tr');
+      cell(tr,s.id);cell(tr,s.live?'live':'not live',s.live?'st-online':'st-offline');
+      cell(tr,s.width&&s.height?s.width+'x'+s.height:null);cell(tr,s.fps==null?null:s.fps.toFixed(1));
+      cell(tr,s.peers);cell(tr,s.bitrateKbps==null?null:s.bitrateKbps+' kbps');cell(tr,s.error);
+      body.appendChild(tr);
+    });
+    if(warn){while(warn.firstChild)warn.removeChild(warn.firstChild);(st.warnings||[]).forEach(function(w){var li=document.createElement('li');li.textContent=w;warn.appendChild(li);});}
   }
   async function load(){
     showErr('');
@@ -98,6 +114,8 @@ const HEALTH_DASH_JS = `(function(){
       var players=j.players||[];
       delete j.players;
       renderPlayers(players);
+      renderStreams(j.streams);
+      delete j.streams;
       if(root)root.textContent=JSON.stringify(j,null,2);
     }catch(e){showErr('Network error');}
   }
@@ -134,6 +152,11 @@ th,td{border:1px solid #333;padding:6px 10px;text-align:left}
 <p id="players-empty" class="muted" style="margin:8px 16px">No players paired.</p>
 <table><thead><tr><th>Name</th><th>ID</th><th>Status</th><th>Address</th><th>RTT</th><th>FPS</th><th>Showing</th><th>Last seen</th></tr></thead>
 <tbody id="players-body"></tbody></table>
+<h2 style="margin:16px 16px 0;font-size:.9rem">Host streams (Slides and URLs to players)</h2>
+<p id="streams-summary" class="muted" style="margin:8px 16px"></p>
+<ul id="streams-warn" class="st-degraded" style="margin:8px 16px;font-size:13px"></ul>
+<table><thead><tr><th>Stream</th><th>State</th><th>Size</th><th>FPS</th><th>Peers</th><th>Bitrate</th><th>Error</th></tr></thead>
+<tbody id="streams-body"></tbody></table>
 <pre id="health-root">Loading…</pre>
 <script src="/admin/assets/health-dashboard.js"></script>
 </body></html>`;

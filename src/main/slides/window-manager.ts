@@ -377,6 +377,12 @@ export function createSlidesWindowManager(config: SlidesWindowConfig) {
     return win && !win.isDestroyed() ? win : null;
   }
 
+  /** One instance's present window, shown or not (spec 25 §3.12: host streams capture each instance). */
+  function getInstanceWindow(instance: ABInstance): BrowserWindow | null {
+    const win = instance === 'A' ? windowA : windowB;
+    return win && !win.isDestroyed() ? win : null;
+  }
+
   function getNotesWin(): BrowserWindow | null {
     return notesWindow && !notesWindow.isDestroyed() ? notesWindow : null;
   }
@@ -420,7 +426,7 @@ export function createSlidesWindowManager(config: SlidesWindowConfig) {
   return {
     initialize, loadDeck, navigateToSlide, showInstance,
     getNotesWindowBounds, destroy, openGoogleAuthWindow, getGoogleAuthState,
-    getActiveWindow, thumbnails,
+    getActiveWindow, getInstanceWindow, thumbnails,
     scrollNotesUp, scrollNotesDown, zoomInNotes, zoomOutNotes,
   };
 }

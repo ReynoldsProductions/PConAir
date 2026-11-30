@@ -34,6 +34,18 @@ describe('url window manager', () => {
     expect(electronMock.partitionsRequested).toContain('persist:pconair-url-B');
   });
 
+  it('exposes each instance window for host-stream capture, and null once destroyed', () => {
+    const mgr = createUrlWindowManager({ store: createStateStore(), getDisplayPreference: () => null });
+    mgr.initialize();
+    const a = mgr.getInstanceWindow('A');
+    const b = mgr.getInstanceWindow('B');
+    expect(a).not.toBeNull();
+    expect(b).not.toBeNull();
+    expect(a).not.toBe(b);
+    mgr.destroy();
+    expect(mgr.getInstanceWindow('A')).toBeNull();
+  });
+
   it('honours an explicit display target over the profile preference', () => {
     const store = createStateStore();
     const mgr = createUrlWindowManager({ store, getDisplayPreference: () => '1' });
@@ -54,6 +66,15 @@ describe('url window manager', () => {
 });
 
 describe('slides window manager', () => {
+  it('exposes each instance present window for host-stream capture', () => {
+    const mgr = createSlidesWindowManager({ store: createStateStore() });
+    mgr.initialize();
+    expect(mgr.getInstanceWindow('A')).not.toBeNull();
+    expect(mgr.getInstanceWindow('A')).not.toBe(mgr.getInstanceWindow('B'));
+    mgr.destroy();
+    expect(mgr.getInstanceWindow('B')).toBeNull();
+  });
+
   it('requests the persistent Google Slides partition', () => {
     const mgr = createSlidesWindowManager({ store: createStateStore() });
     mgr.initialize();

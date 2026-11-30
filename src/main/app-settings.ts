@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import type { CameraOutputMode } from '../shared/types';
 import { parsePairedPlayerRecords, type PairedPlayerRecord } from './players/registry';
+import { parsePlayerStreamSettings } from './players/rtc-messages';
+import { DEFAULT_PLAYER_STREAM_SETTINGS, type PlayerStreamSettings } from '../shared/players';
 
 /**
  * App-level settings that must be known before the Express server starts
@@ -69,6 +71,12 @@ export interface AppSettings {
   players: PairedPlayerRecord[];
   /** Spec 25 §3.11: accept `?player=1` and ticketed render sockets through the Cloudflare tunnel. Default off. */
   allowPlayersViaTunnel: boolean;
+  /**
+   * Spec 25 §3.12: host streams of Slides and URLs to players (on by default,
+   * 6 Mbps, 30 fps, 4 direct peers, no ICE servers = host candidates only).
+   * `iceServers` may hold TURN credentials, so it never goes into AppState.
+   */
+  playerStreams: PlayerStreamSettings;
 }
 
 export interface DirectorOffice {
@@ -113,6 +121,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = Object.freeze({
   cameraNdiSourceName: '',
   players: [],
   allowPlayersViaTunnel: false,
+  playerStreams: DEFAULT_PLAYER_STREAM_SETTINGS,
 });
 
 export function appSettingsPath(userDataDir: string): string {
@@ -231,6 +240,7 @@ export function loadAppSettings(filePath: string): AppSettings {
       typeof obj.cameraNdiSourceName === 'string' ? obj.cameraNdiSourceName : DEFAULT_APP_SETTINGS.cameraNdiSourceName,
     players: parsePairedPlayerRecords(obj.players),
     allowPlayersViaTunnel: obj.allowPlayersViaTunnel === true,
+    playerStreams: parsePlayerStreamSettings(obj.playerStreams),
   };
 }
 
@@ -261,6 +271,9 @@ export function saveAppSettings(filePath: string, patch: AppSettingsPatch): AppS
     players: Array.isArray(patch.players) ? parsePairedPlayerRecords(patch.players) : current.players,
     allowPlayersViaTunnel:
       typeof patch.allowPlayersViaTunnel === 'boolean' ? patch.allowPlayersViaTunnel : current.allowPlayersViaTunnel,
+    // A partial patch merges into the current settings, clamped and validated.
+    playerStreams:
+      patch.playerStreams !== undefined ? parsePlayerStreamSettings(patch.playerStreams, current.playerStreams) : current.playerStreams,
   };
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp`;
