@@ -178,11 +178,12 @@ describe('Socket registration (T2, T3, T4)', () => {
     try {
       expect(store.getState().connectionStatus.webSocketClients).toBe(0);
       const ws = await connectAndSubscribe(port, '?render=1&renderId=main', 'package:hoops');
-      await new Promise((r) => setTimeout(r, 50));
+      // the count write is debounced (1 s trailing) per spec 25 §3.6
+      await new Promise((r) => setTimeout(r, 1200));
       // this is the assertion that fails on main: the count never rises for a render socket
       expect(store.getState().connectionStatus.webSocketClients).toBeGreaterThan(0);
       ws.close();
-      await new Promise((r) => setTimeout(r, 100));
+      await new Promise((r) => setTimeout(r, 1200));
       expect(store.getState().connectionStatus.webSocketClients).toBe(0);
     } finally {
       await server.close();

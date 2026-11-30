@@ -14,9 +14,11 @@ import { createPresetsStore } from '../src/main/presets';
 import { createScriptDocsStore } from '../src/main/prompter/script-docs';
 import type { DocFetchResult } from '../src/main/prompter/doc-source';
 import { bootstrapProfiles, syncActiveProfileUrlPresets, syncActiveProfileScriptDocs, getActiveMarker } from '../src/main/profiles/bootstrap';
+import { wireOutputClaimsPersistence } from '../src/main/profiles/output-claims-sync';
 import { profileRuntimeStatePath } from '../src/main/profiles/paths';
 import { wireRuntimePersistence } from '../src/main/runtime-persistence';
 import type { StateStore } from '../src/main/state';
+import { loadAppSettings, saveAppSettings } from '../src/main/app-settings';
 
 export interface FullServerTestOpts {
   store: StateStore;
@@ -64,6 +66,9 @@ export interface FullServerTestOpts {
   saveCameraSettings?: import('../src/main/routes/index').RouteServices['saveCameraSettings'];
   listCameraDevices?: import('../src/main/routes/index').RouteServices['listCameraDevices'];
   refreshCameraDevices?: import('../src/main/routes/index').RouteServices['refreshCameraDevices'];
+  /** Back GET/PATCH /api/app-settings (and the player registry) with a real settings file. */
+  appSettingsFile?: string;
+  getPlayerAssignments?: import('../src/main/players/types').GetPlayerAssignments;
 }
 
 export function createFullServer(opts: FullServerTestOpts) {
@@ -135,6 +140,13 @@ export function createFullServer(opts: FullServerTestOpts) {
     fetchDoc: opts.fetchDoc,
   });
 
+  // Spec 25: restore the profile's output claims, then save them on change (as src/main/index.ts does).
+  wireOutputClaimsPersistence({
+    store: opts.store,
+    paths: boot.paths,
+    getActiveProfileId: () => getActiveMarker(boot.paths)?.id ?? boot.activeId,
+  });
+
   const server = createServer({
     store: opts.store,
     auth,
@@ -179,6 +191,9 @@ export function createFullServer(opts: FullServerTestOpts) {
     saveCameraSettings: opts.saveCameraSettings,
     listCameraDevices: opts.listCameraDevices,
     refreshCameraDevices: opts.refreshCameraDevices,
+    getAppSettings: opts.appSettingsFile ? () => loadAppSettings(opts.appSettingsFile!) : undefined,
+    saveAppSettingsPatch: opts.appSettingsFile ? (patch) => saveAppSettings(opts.appSettingsFile!, patch) : undefined,
+    getPlayerAssignments: opts.getPlayerAssignments,
   });
   transportEngineRef = server.transportEngine ?? null;
 

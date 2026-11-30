@@ -15,6 +15,7 @@ import {
   listProfilesMetadata,
   setActiveProfile,
 } from './bootstrap';
+import { validateOutputClaims } from './output-claims';
 
 export interface StillStoreExportV1 {
   version: '1.0';
@@ -174,6 +175,12 @@ export async function stageProfileZipImport(
       const raw = JSON.parse(await profFile.async('string')) as unknown;
       profile = tryParseShowProfile(raw);
       if (!profile) errors.push('Invalid profile.json or unsupported schemaVersion');
+      else if ((profile as { outputClaims?: unknown }).outputClaims !== undefined) {
+        // Same shape rules as the live claim endpoints; unpaired players are fine (spec 25 §3.4).
+        const claims = validateOutputClaims(profile.outputClaims);
+        if (!claims.ok) errors.push(...claims.errors);
+        else profile = { ...profile, outputClaims: claims.value };
+      }
     }
 
     const stillFile = zip.file('still-store/index.json');

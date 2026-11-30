@@ -74,7 +74,8 @@
         status: "idle",
         error: null,
         lastCheckedAt: null
-      }
+      },
+      claimedOutput: null
     };
   }
   function makeCameraState() {
@@ -91,6 +92,12 @@
   }
   function makePrompterReadingState() {
     return { charIndex: null, source: null, reporters: 0, updatedAt: null };
+  }
+
+  // src/shared/players.ts
+  var PAIRING_CODE_TTL_MS = 10 * 6e4;
+  function makePlayersState() {
+    return {};
   }
 
   // src/renderer/operator/state.ts
@@ -131,6 +138,7 @@
       stills: { bg: "transparent", chromaColor: "#00b140", claimedOutput: null },
       url: { bg: "opaque", chromaColor: "#00b140", claimedOutput: null }
     },
+    packageOutputs: {},
     stageTimer: {
       overlayEnabled: false,
       overlayPosition: "bottom-left",
@@ -140,6 +148,7 @@
     },
     prompter: makePrompterState(),
     prompterReading: makePrompterReadingState(),
+    players: makePlayersState(),
     graphics: { scoreboard: null, lowerThirds: { left: null, right: null } },
     camera: makeCameraState()
   };

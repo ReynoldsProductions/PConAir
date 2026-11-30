@@ -290,6 +290,11 @@ window.PConAir = (function () {
          `delivered` while it still subscribes and renders normally — a
          preview must be genuinely live, just never counted as an output. */
       if (param('preview') === '1') qs += '&preview=1';
+      /* Spec 25: a network player's shell appends an output ticket to the
+         render URL; forward it so this socket doesn't need the IP allowlist.
+         Only render sockets accept one. */
+      var ticket = param('ticket');
+      if (ticket && role !== 'control') qs += '&ticket=' + encodeURIComponent(ticket);
       return proto + window.location.host + '/ws' + qs;
     }
 
@@ -301,12 +306,26 @@ window.PConAir = (function () {
       }
     }
 
+    /* Spec 25 §3.2: tell a framing /player/ shell, once, that the first render
+       from hydrated state has happened, so a reassignment swaps without a
+       blank frame. Render role only, and only when actually framed. */
+    var readySent = false;
+    function announceReady() {
+      if (readySent || role !== 'render') return;
+      readySent = true;
+      if (window.parent === window) return;
+      window.requestAnimationFrame(function () {
+        try { window.parent.postMessage({ type: 'pconair:ready' }, window.location.origin); } catch (e) { /* parent gone */ }
+      });
+    }
+
     function emitState(s) {
       client.state = s;
       for (var i = 0; i < stateSubs.length; i++) {
         try { stateSubs[i](s); } catch (e) { /* as above */ }
       }
       applyTransportFrame(s);
+      announceReady();
     }
 
     /* Drives <html data-phase data-step> and --pc-phase-ms from this page's

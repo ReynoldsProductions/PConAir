@@ -1,4 +1,7 @@
 import { Router, Request, Response } from 'express';
+import { computePlayerAssignments } from '../players/assignments';
+import { listClaims } from '../players/claims';
+import { parsePlayerOutputId } from '../../shared/players';
 import { randomUUID } from 'crypto';
 import os from 'os';
 import type { StateStore } from '../state';
@@ -74,7 +77,11 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
   // GSC-compat flat fields are merged alongside the AppState fields.
   router.get('/status', (_req: Request, res: Response) => {
     const state = store.getState();
-    res.json({ ...state, ...gscStatusFields(state, getBackupSettings?.()) });
+    // Player addresses are operator-visible only (spec 25 §3.3); this route is unauthenticated.
+    const players = Object.fromEntries(
+      Object.entries(state.players).map(([id, p]) => [id, { ...p, address: '' }])
+    );
+    res.json({ ...state, players, ...gscStatusFields(state, getBackupSettings?.()) });
   });
 
   router.get('/debug/logs', adminGuard, (_req: Request, res: Response) => {
@@ -97,6 +104,7 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
 
   router.get('/health', adminGuard, (_req: Request, res: Response) => {
     const state = store.getState();
+    const assignments = computePlayerAssignments(state);
     const mem = process.memoryUsage();
     const heapUsedMb = Math.round(mem.heapUsed / (1024 * 1024));
     const heapTotalMb = Math.round(mem.heapTotal / (1024 * 1024));
@@ -160,6 +168,30 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
         trend,
       },
       watchdog: state.watchdog,
+      // Spec 25 §3.6: one row per paired player. Admin-only (address is operator-visible only).
+      // Claims restored from a show profile for boxes not paired on this host (they activate on pairing).
+      unpairedAssignments: listClaims(state).flatMap((c) => {
+        const addr = parsePlayerOutputId(c.output);
+        if (!addr || state.players?.[addr.playerId]) return [];
+        return [{ playerId: addr.playerId, outputIndex: addr.outputIndex, assigned: assignments.get(addr.playerId)?.find((a) => a.index === addr.outputIndex)?.assignment?.url ?? null }];
+      }),
+      players: Object.values(state.players ?? {}).map((p) => ({
+        id: p.id,
+        name: p.name,
+        tier: p.tier,
+        status: p.status,
+        address: p.address,
+        rttMs: p.rttMs,
+        lastSeenAt: p.lastSeenAt,
+        outputs: p.outputs.map((o) => ({
+          index: o.index,
+          label: o.label,
+          fps: o.fps,
+          showing: o.showing,
+          assigned:
+            assignments.get(p.id)?.find((a) => a.index === o.index)?.assignment?.url ?? null,
+        })),
+      })),
     });
   });
 
@@ -402,6 +434,7 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
       prompterEnabled: s.prompterEnabled,
       prompterHost: s.prompterHost,
       launchAtLogin: s.launchAtLogin,
+      allowPlayersViaTunnel: s.allowPlayersViaTunnel,
       director: {
         offices: s.director.offices.map((o) => ({
           id: o.id,
@@ -423,6 +456,7 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
     if (body.operationMode !== undefined) patch.operationMode = body.operationMode as AppSettings['operationMode'];
     if (body.backupIps !== undefined) patch.backupIps = body.backupIps as string[];
     if (typeof body.launchAtLogin === 'boolean') patch.launchAtLogin = body.launchAtLogin;
+    if (typeof body.allowPlayersViaTunnel === 'boolean') patch.allowPlayersViaTunnel = body.allowPlayersViaTunnel;
     if (body.director !== undefined) {
       const raw = body.director as { offices?: unknown };
       const incoming = Array.isArray(raw?.offices) ? (raw.offices as unknown[]) : [];
@@ -451,6 +485,7 @@ export function createApiRouter(deps: CreateApiRouterDeps): Router {
       operationMode: next.operationMode,
       backupIps: next.backupIps,
       launchAtLogin: next.launchAtLogin,
+      allowPlayersViaTunnel: next.allowPlayersViaTunnel,
       director: {
         offices: next.director.offices.map((o) => ({
           id: o.id,

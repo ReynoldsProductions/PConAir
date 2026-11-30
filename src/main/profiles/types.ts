@@ -1,5 +1,6 @@
 import type { BackgroundType, UrlPreset } from '../../shared/types';
 import type { ScriptDoc } from '../prompter/script-docs';
+import type { OutputClaimsProfile } from './output-claims';
 
 export type ProfileSchemaVersion = '1.0';
 
@@ -62,6 +63,11 @@ export interface ShowProfile {
   adminPinHash: string;
   stillStoreIncluded: boolean;
   themesIncluded: boolean;
+  /**
+   * Spec 25: output claims by `playerId` (never tokens). Optional so profiles
+   * written before spec 25 still load.
+   */
+  outputClaims?: OutputClaimsProfile;
 }
 
 export interface ActiveProfileMarker {

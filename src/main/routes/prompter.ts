@@ -9,6 +9,7 @@ import {
   type PrompterTextAlign,
 } from '../../shared/types';
 import { requireOperator, requireAdmin } from './middleware';
+import { claimOutput } from '../players/claims';
 import { PROMPTER_PAGE_HTML, PROMPTER_CSP } from '../prompter/page';
 import { forwardToExternalPrompter, type ForwardResult } from '../prompter/forward';
 import { extractDocId, type DocFetchResult } from '../prompter/doc-source';
@@ -229,6 +230,17 @@ export function createPrompterRouter(deps: PrompterRouterDeps): Router {
       return;
     }
     res.json({ ok: true, window: prompterWindow.status() });
+  });
+
+  // Claim an output for the prompter (spec 25 §3.3). Same rules as /api/render/:type/output.
+  router.post('/api/prompter/output', opGuard, (req: Request, res: Response) => {
+    const { output } = (req.body ?? {}) as { output?: string | null };
+    const outcome = claimOutput(store, { kind: 'prompter' }, output);
+    if (!outcome.ok) {
+      res.status(400).json({ error: { code: 'INVALID_MODE', message: outcome.message } });
+      return;
+    }
+    res.json({ claimedOutput: store.getState().prompter.claimedOutput, warning: outcome.warning, replaced: outcome.replaced });
   });
 
   router.post('/api/prompter/start', opGuard, async (_req: Request, res: Response) => {

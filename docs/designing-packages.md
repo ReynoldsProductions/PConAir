@@ -450,6 +450,7 @@ Append params to any render URL:
 | `debug=1` | Shows a live diagnostics overlay (top-left) and binds keyboard verbs. Nothing is loaded for this unless the param is present — a production browser source pays zero cost. |
 | `scale=contain` | Scales the 1920×1080 stage to fit the browser window, preserving aspect. Works with or without `debug=1`. |
 | `bg=checker` | Paints a checkerboard behind the stage so transparency is visible against a light or dark viewer. |
+| `bg=matte` | Shows the key signal a hardware keyer needs: black page, graphic flattened to white with its alpha kept (white = opaque, black = empty, grey = partial). Pair with a `black` fill output. |
 | `bg=<hex>` | Paints a solid colour instead, e.g. `bg=%23008000` for chroma green. |
 
 The overlay shows: package/render id, socket status, fps (flagged if it drops below 50), viewport size, and a row for every diagnostic sampler your package (or a later spec — transport, presence, data sources) has registered via `_diagSource`. A package with none of those registered still gets the base rows — the overlay never assumes another spec is present.
@@ -1089,3 +1090,12 @@ The `demo-scores` package in `demo-packages/demo-scores/` is a working template 
 `demo-scores` keeps a hand-written `control.html` on purpose, as the worked example of that style. For the declarative style — the one you should start from — read `demo-packages/template-overlay/` and `demo-packages/template-timer/`: neither contains any control HTML at all, and both get a complete operator panel (including transport, a clock, an array-editing textarea and a live "Look" group) from `controls` alone.
 
 To sideload it: copy the `demo-scores/` directory into your user packages folder, hit Rescan, and you're running.
+
+## Sending a render to a network player
+
+`POST /api/packages/:id/render/:renderId/output { "output": "player:<id>:<n>" }`
+(operator session) shows that render on a paired network player (spec 25). The
+player loads `/packages/:id/render/:renderId`. A player output shows one thing:
+claiming it replaces whatever else was assigned there, and the response's
+`replaced` array says what was displaced. The remote's Packages page has an
+output selector per render; `null` releases the claim.

@@ -3,9 +3,11 @@ import type { StateStore } from '../state';
 import type { AuthManager } from '../auth';
 import type { RenderBg, RenderContentType } from '../../shared/types';
 import { requireOperator } from './middleware';
+import { FRAME_HOOKS_JS } from '../player-shell/frame-hooks';
+import { claimOutput } from '../players/claims';
 
 const RENDER_TYPES: RenderContentType[] = ['slides', 'l3', 'stills', 'url'];
-const BG_MODES: RenderBg[] = ['transparent', 'black', 'white', 'chroma', 'opaque'];
+const BG_MODES: RenderBg[] = ['transparent', 'black', 'white', 'chroma', 'opaque', 'matte'];
 
 function isRenderType(t: string): t is RenderContentType {
   return (RENDER_TYPES as string[]).includes(t);
@@ -26,6 +28,7 @@ function renderPageHtml(type: RenderContentType): string {
 <style>
   html, body { margin: 0; padding: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; }
   #stage { position: fixed; inset: 0; }
+  body.bg-matte #stage { filter: brightness(0) invert(1); }
   #stage img.full, #stage video.full { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .fade-layer { position: absolute; inset: 0; opacity: 0; transition: opacity 0.5s ease; }
   .fade-layer.visible { opacity: 1; }
@@ -47,6 +50,7 @@ function renderPageHtml(type: RenderContentType): string {
 <script>
 (function () {
   var TYPE = ${JSON.stringify(type)};
+${FRAME_HOOKS_JS}
   var qs = new URLSearchParams(location.search);
   var bgParam = qs.get('bg');
   var chromaParam = qs.get('chroma');
@@ -61,8 +65,12 @@ function renderPageHtml(type: RenderContentType): string {
       black: '#000000',
       white: '#ffffff',
       chroma: chroma,
-      opaque: '#000000'
+      opaque: '#000000',
+      matte: '#000000'
     };
+    // matte = key signal: the stage is flattened to white (alpha kept), so over
+    // the black page it reads white where opaque, grey where translucent.
+    document.body.classList.toggle('bg-matte', bg === 'matte');
     document.body.style.background = map[bg] !== undefined ? map[bg] : 'transparent';
   }
 
@@ -215,8 +223,9 @@ function renderPageHtml(type: RenderContentType): string {
 
   function renderSlides() {
     var slides = state.slides;
-    var thumb = slides && slides.thumbnailCurrent;
-    var key = 'slides:' + (slides ? slides.slideIndex + ':' + (thumb ? thumb.length : 0) : '');
+    var rev = (slides && slides.thumbnailCurrentRev) || 0;
+    var thumb = rev ? '/api/slides/thumbnail/current?rev=' + rev : null;
+    var key = 'slides:' + (slides ? slides.slideIndex + ':' + rev : '');
     if (key === lastKey) return;
     lastKey = key;
     if (!thumb) { stage.innerHTML = ''; return; }
@@ -251,12 +260,13 @@ function renderPageHtml(type: RenderContentType): string {
     else if (TYPE === 'l3') renderL3();
     else if (TYPE === 'slides') renderSlides();
     else renderUrl();
+    pcReady();
   }
 
   var delay = 1000;
   function connect() {
     var proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    var ws = new WebSocket(proto + '://' + location.host + '/ws?render=1');
+    var ws = new WebSocket(proto + '://' + location.host + '/ws?render=1' + pcTicketQuery());
     ws.onopen = function () { delay = 1000; };
     ws.onmessage = function (e) {
       try {
@@ -329,7 +339,8 @@ export function createRenderRouter(store: StateStore, auth: AuthManager): Router
     res.json({ renderOutputs: store.getState().renderOutputs });
   });
 
-  // Claim an output for a content type. Warns (does not block) on conflicts.
+  // Claim an output for a content type. Warns (does not block) on local conflicts; a
+  // player output (spec 25) shows one thing, so the previous claim is cleared and reported in `replaced`.
   router.post('/api/render/:type/output', opGuard, (req: Request, res: Response) => {
     const type = req.params.type;
     if (!isRenderType(type)) {
@@ -337,23 +348,15 @@ export function createRenderRouter(store: StateStore, auth: AuthManager): Router
       return;
     }
     const { output } = req.body as { output?: string | null };
-    const normalized = output === undefined || output === null || output === '' ? null : String(output);
-    const s = store.getState();
-    const conflicts = RENDER_TYPES.filter(
-      (t) => t !== type && normalized !== null && s.renderOutputs[t].claimedOutput === normalized
-    );
-    store.setState({
-      renderOutputs: {
-        ...s.renderOutputs,
-        [type]: { ...s.renderOutputs[type], claimedOutput: normalized },
-      },
-    });
+    const outcome = claimOutput(store, { kind: 'render', type }, output);
+    if (!outcome.ok) {
+      res.status(400).json({ error: { code: 'INVALID_MODE', message: outcome.message } });
+      return;
+    }
     res.json({
       renderOutputs: store.getState().renderOutputs,
-      warning:
-        conflicts.length > 0
-          ? `Output '${normalized}' is already in use by: ${conflicts.join(', ')} — proceeding anyway`
-          : null,
+      warning: outcome.warning,
+      replaced: outcome.replaced,
     });
   });
 

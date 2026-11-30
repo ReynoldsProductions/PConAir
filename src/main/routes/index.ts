@@ -13,6 +13,7 @@ import { createGscCompatRouter } from './gsc-compat';
 import { createTunnelRouter } from './tunnel';
 import { createStageTimerRouter, type StageTimerRouterDeps } from './stagetimer';
 import { createRenderRouter } from './render';
+import { createPlayerShellRouter } from './player-shell';
 import { createPackagesRouter } from './packages';
 import type { PackageHub } from '../packages/state-hub';
 import type { PresenceRegistry } from '../packages/presence';
@@ -28,6 +29,7 @@ import { createProfilesRouter } from './profiles';
 import { loadProfile } from '../profiles/bootstrap';
 import { createBrandingRouter } from './branding';
 import { createPrompterRouter, type PrompterRouterDeps } from './prompter';
+import { createPlayersRouter, type PlayersRouterDeps } from './players';
 import type { ScriptDocsStore } from '../prompter/script-docs';
 import type { DocFetchResult } from '../prompter/doc-source';
 import type { StateStore } from '../state';
@@ -160,6 +162,8 @@ export interface RouteServices {
   listCameraDevices?: import('./camera').CameraRouterOptions['listDevices'];
   /** Forces a fresh camera enumeration/permission probe; absent in tests -> 501. */
   refreshCameraDevices?: import('./camera').CameraRouterOptions['refreshDevices'];
+  /** Spec 25 pairing and player management; omitted = routes not mounted. */
+  players?: Omit<PlayersRouterDeps, 'auth' | 'getAdminShowLocked'>;
 }
 
 // Renderer windows (operator, admin, remote) are loaded through this app's
@@ -220,6 +224,9 @@ export function mountRoutes(app: Express, s: RouteServices): void {
       closeSocketsForSession: s.closeSocketsForSession,
     })
   );
+  if (s.players) {
+    app.use(createPlayersRouter({ ...s.players, auth: s.auth, getAdminShowLocked: s.getAdminShowLocked }));
+  }
   app.use('/operator', createOperatorRouter(s.auth));
   app.use('/remote', createRemoteRouter(s.auth));
   app.use('/prompter-control', createPrompterControlRouter(s.auth));
@@ -260,6 +267,8 @@ export function mountRoutes(app: Express, s: RouteServices): void {
   // GSC Companion module compat — cookie-less, IP-allowlist-gated (see gsc-compat.ts)
   app.use('/api', createGscCompatRouter(s.store));
   app.use(createRenderRouter(s.store, s.auth));
+  // Tier 1 network output shell (spec 25): public like the render pages.
+  app.use(createPlayerShellRouter());
   if (s.packageHub && s.transportEngine) {
     app.use(
       createPackagesRouter({
@@ -270,6 +279,7 @@ export function mountRoutes(app: Express, s: RouteServices): void {
         dataOverrides: s.dataOverrides,
         dataSourcePoller: s.dataSourcePoller,
         warningsStore: s.warningsStore,
+        store: s.store,
       })
     );
   }

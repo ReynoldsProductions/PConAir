@@ -11,7 +11,7 @@
     "validate-manifest": "node scripts/validate-manifest.js"
   },
   "dependencies": {
-    "@companion-module/base": "^2.2.2",
+    "@companion-module/base": "~1.15.1",
     "ws": "^8"
   },
   "devDependencies": {

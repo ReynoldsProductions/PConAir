@@ -33,6 +33,16 @@ import { createDataOverridesStore, type DataOverridesStore } from './packages/da
 import type { ScriptDocsStore } from './prompter/script-docs';
 import type { DocFetchResult } from './prompter/doc-source';
 import { createReadingTracker, parseReadingMessage } from './prompter/reading';
+import { createMemoryPlayerPersistence, createPlayerRegistry, type PlayerRegistryPersistence } from './players/registry';
+import { createOutputTicketStore } from './players/tickets';
+import { createPlayerHub } from './players/hub';
+import { createGetPlayerAssignments, watchPlayerAssignments } from './players/assignments';
+import { createPairingService } from './players/pairing';
+import { extractPlayerToken, selectSubprotocol } from './players/tokens';
+import type { GetPlayerAssignments } from './players/types';
+import { createPlayerSessionStore, isPlayerPublicRequest, isPlayerRenderContentRequest } from './players/http-access';
+import { createFailureLimiter } from './auth';
+import { PLAYER_SESSION_COOKIE } from '../shared/players';
 
 export interface ServerDeps {
   store: StateStore;
@@ -139,7 +149,29 @@ export interface ServerDeps {
   listCameraDevices?: RouteServices['listCameraDevices'];
   /** Forces a fresh camera enumeration/permission probe; absent in tests -> 501. */
   refreshCameraDevices?: RouteServices['refreshCameraDevices'];
+  /**
+   * Spec 25: current assignment of every output of a player, replayed when it
+   * connects. Supplied by src/main/players/assignments.ts; omitted = every
+   * output idle.
+   */
+  getPlayerAssignments?: GetPlayerAssignments;
 }
+
+/** Requests that came in through the Cloudflare tunnel carry cf-* headers. */
+function isViaTunnel(headers: http.IncomingHttpHeaders): boolean {
+  return Boolean(headers['cf-connecting-ip'] ?? headers['cf-ray'] ?? headers['cf-visitor']);
+}
+
+
+function displayAddress(req: http.IncomingMessage): string {
+  const raw = req.socket.remoteAddress ?? '';
+  const ip = raw.startsWith('::ffff:') ? raw.slice('::ffff:'.length) : raw;
+  if (!isViaTunnel(req.headers)) return ip;
+  const cf = req.headers['cf-connecting-ip'];
+  return `${typeof cf === 'string' && cf ? cf : ip} (tunnel)`;
+}
+
+type WsAuthContext = { kind: 'player'; playerId: string } | { kind: 'ticket'; playerId: string };
 
 function getRequestClientIp(req: express.Request, trustForwardedFor: boolean): string {
   if (trustForwardedFor) {
@@ -183,6 +215,12 @@ function createWsSessionRegistry() {
       map.delete(sessionId);
     },
   };
+}
+
+/** Core render pages, the prompter display and package render pages (never control pages). */
+const FRAMABLE_PATH = /^\/(?:render(?:\/|$)|prompter\/?$|packages\/[^/]+\/render(?:\/|$))/;
+export function isSameOriginFramablePath(p: string): boolean {
+  return FRAMABLE_PATH.test(p);
 }
 
 export function createServer(deps: ServerDeps) {
@@ -329,6 +367,52 @@ export function createServer(deps: ServerDeps) {
     dataSourcePoller.reload();
   }
 
+  // ---- Spec 25: network players ----
+  // Paired players persist in the show-independent app settings when the host
+  // provides them (Electron main always does); tests without settings keep
+  // them in memory.
+  const getAppSettingsDep = deps.getAppSettings;
+  const saveAppSettingsDep = deps.saveAppSettingsPatch;
+  const playerPersistence: PlayerRegistryPersistence =
+    getAppSettingsDep && saveAppSettingsDep
+      ? {
+          load: () => getAppSettingsDep().players,
+          save: (players) => {
+            saveAppSettingsDep({ players });
+          },
+        }
+      : createMemoryPlayerPersistence();
+  const allowPlayersViaTunnel = (): boolean => getAppSettingsDep?.().allowPlayersViaTunnel === true;
+  const playerRegistry = createPlayerRegistry(playerPersistence);
+  const outputTickets = createOutputTicketStore();
+  /** Render sockets opened with a ticket, per player, so a revoke can close them. */
+  const ticketedSockets = new Map<string, Set<WebSocket>>();
+  const playerSessions = createPlayerSessionStore({ isPaired: (id) => playerRegistry.has(id) });
+  const playerHub = createPlayerHub({
+    store,
+    registry: playerRegistry,
+    tickets: outputTickets,
+    // Replay-on-connect source: every player output's current assignment.
+    getAssignments: deps.getPlayerAssignments ?? createGetPlayerAssignments(store),
+    onPlayerKicked: (playerId) => {
+      playerSessions.revokePlayer(playerId);
+      for (const ws of ticketedSockets.get(playerId) ?? []) ws.close(4003, 'player revoked');
+      ticketedSockets.delete(playerId);
+    },
+  });
+  // Push assignment changes (claims, bg changes) to connected players.
+  // An injected source (tests, tier 2 host modes) manages its own pushes.
+  const unwatchPlayerAssignments = deps.getPlayerAssignments
+    ? () => {}
+    : watchPlayerAssignments(store, playerHub);
+  const pairing = createPairingService({
+    registry: playerRegistry,
+    onPaired: (record, info) => {
+      if (info.replaced) playerHub.disconnect(record.id);
+    },
+  });
+  const wsAuth = new WeakMap<http.IncomingMessage, WsAuthContext>();
+
   const routeServices: RouteServices = {
     store,
     auth,
@@ -397,6 +481,15 @@ export function createServer(deps: ServerDeps) {
     saveCameraSettings: deps.saveCameraSettings,
     listCameraDevices: deps.listCameraDevices,
     refreshCameraDevices: deps.refreshCameraDevices,
+    players: {
+      pairing,
+      registry: playerRegistry,
+      hub: playerHub,
+      isViaTunnel: (req) => isViaTunnel(req.headers),
+      allowPlayersViaTunnel,
+      sessions: playerSessions,
+      sessionLimiter: createFailureLimiter({ maxFailures: 20, windowMs: 10 * 60_000, lockoutMs: 5 * 60_000 }),
+    },
   };
 
   const app = express();
@@ -412,6 +505,20 @@ export function createServer(deps: ServerDeps) {
     (req as express.Request & { pconairClientIp?: string }).pconairClientIp = ip;
     const prefs = getSecurityNetworkPrefs();
     if (!isClientIpAllowlisted(ip, prefs)) {
+      // Spec 25: players on a VPN never need the allowlist widened. The shell,
+      // pairing and session endpoints are open; render content needs a
+      // player session cookie (src/main/players/http-access.ts).
+      if (isPlayerPublicRequest(req.method, req.path)) {
+        next();
+        return;
+      }
+      if (
+        isPlayerRenderContentRequest(req.method, req.path) &&
+        playerSessions.verify(parseCookieHeader(req.headers.cookie)[PLAYER_SESSION_COOKIE]) !== null
+      ) {
+        next();
+        return;
+      }
       res.status(403).json({
         error: { code: 'FORBIDDEN', message: 'IP address not allowed' },
       });
@@ -420,9 +527,16 @@ export function createServer(deps: ServerDeps) {
     next();
   });
 
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'DENY');
+    // Render surfaces may be framed by the same origin only: the /player/ shell
+    // (spec 25) shows them in an iframe. Everything else stays unframable.
+    if (isSameOriginFramablePath(req.path)) {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    } else {
+      res.setHeader('X-Frame-Options', 'DENY');
+    }
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
@@ -443,6 +557,8 @@ export function createServer(deps: ServerDeps) {
   const wss = new WebSocketServer({
     server: httpServer,
     path: '/ws',
+    // Never echo a `tok.` entry back; a player gets `pconair-player`.
+    handleProtocols: (protocols) => selectSubprotocol(protocols),
     verifyClient: (info, cb) => {
       // Render pages (OBS browser sources, ?render=1), package control pages
       // (?control=1) and Companion (?companion=1) connect cookie-less — LAN-only via the IP allowlist, same model as the
@@ -451,6 +567,43 @@ export function createServer(deps: ServerDeps) {
       // tunnel PIN gate is HTTP middleware and can't protect WS upgrades.
       try {
         const u = new URL(info.req.url || '/', 'http://localhost');
+        const viaTunnelEarly = isViaTunnel(info.req.headers);
+        // Spec 25 §3.5: network players authenticate with a device token in
+        // Sec-WebSocket-Protocol, from any address. Through the tunnel only
+        // when the admin allows it. A player socket is never any other role.
+        if (u.searchParams.get('player') === '1') {
+          const otherRole = ['render', 'control', 'companion', 'graphics'].some((k) => u.searchParams.has(k));
+          if (otherRole || (viaTunnelEarly && !allowPlayersViaTunnel())) {
+            cb(false, 403);
+            return;
+          }
+          const rec = playerRegistry.verifyToken(extractPlayerToken(info.req.headers['sec-websocket-protocol']));
+          if (!rec) {
+            cb(false, 401);
+            return;
+          }
+          wsAuth.set(info.req, { kind: 'player', playerId: rec.id });
+          cb(true);
+          return;
+        }
+        // Output ticket (spec 25 §3.5): a player's render page may open its
+        // own ?render=1 socket without the IP allowlist. Only ?render=1, never
+        // control/companion, and through the tunnel only when allowed.
+        const ticketParam = u.searchParams.get('ticket');
+        if (
+          ticketParam !== null &&
+          u.searchParams.get('render') === '1' &&
+          !u.searchParams.has('control') &&
+          !u.searchParams.has('companion') &&
+          (!viaTunnelEarly || allowPlayersViaTunnel())
+        ) {
+          const binding = outputTickets.consume(ticketParam);
+          if (binding && playerRegistry.has(binding.playerId)) {
+            wsAuth.set(info.req, { kind: 'ticket', playerId: binding.playerId });
+            cb(true);
+            return;
+          }
+        }
         if (u.searchParams.get('graphics') === '1') {
           cb(true); // read-only viewer — no auth required
           return;
@@ -459,9 +612,7 @@ export function createServer(deps: ServerDeps) {
           u.searchParams.get('render') === '1' ||
           u.searchParams.get('control') === '1' ||
           u.searchParams.get('companion') === '1';
-        const viaTunnel = Boolean(
-          info.req.headers['cf-connecting-ip'] ?? info.req.headers['cf-ray'] ?? info.req.headers['cf-visitor']
-        );
+        const viaTunnel = viaTunnelEarly;
         if (cookieLess && !viaTunnel) {
           const ip = info.req.socket.remoteAddress ?? '0.0.0.0';
           cb(isClientIpAllowlisted(ip, getSecurityNetworkPrefs()));
@@ -497,7 +648,8 @@ export function createServer(deps: ServerDeps) {
   function broadcast(msg: WsServerMessage): void {
     const data = JSON.stringify(msg);
     wss.clients.forEach((client) => {
-      if (client.readyState === WebSocket.OPEN) {
+      // The player control socket carries no content state (spec 25 §3.5, §3.11).
+      if (client.readyState === WebSocket.OPEN && !playerHub.isPlayerSocket(client)) {
         client.send(data);
       }
     });
@@ -545,13 +697,25 @@ export function createServer(deps: ServerDeps) {
     ws.on('close', () => readingTracker.remove(id, Date.now()));
   }
 
+  // Trailing-edge debounce: a burst of connects/disconnects (e.g. dozens of
+  // players reconnecting after a network blip) produces ONE state write, hence
+  // one broadcast to every socket (spec 25 §3.6). The count is read when the
+  // timer fires, so it is always current.
+  const CLIENT_COUNT_DEBOUNCE_MS = 1000;
+  let clientCountTimer: ReturnType<typeof setTimeout> | null = null;
+  let serverClosed = false;
+
   function touchWebSocketClientCount(): void {
-    store.setState({
-      connectionStatus: {
-        ...store.getState().connectionStatus,
-        webSocketClients: wss.clients.size,
-      },
-    });
+    if (clientCountTimer || serverClosed) return;
+    clientCountTimer = setTimeout(() => {
+      clientCountTimer = null;
+      store.setState({
+        connectionStatus: {
+          ...store.getState().connectionStatus,
+          webSocketClients: wss.clients.size,
+        },
+      });
+    }, CLIENT_COUNT_DEBOUNCE_MS);
   }
 
   wss.on('connection', (ws, req) => {
@@ -564,6 +728,23 @@ export function createServer(deps: ServerDeps) {
     // it first would broadcast a state_patch (from the store.setState it
     // does) to this very socket before its first real message went out.
     ws.on('close', touchWebSocketClientCount);
+
+    const authCtx = wsAuth.get(req);
+    wsAuth.delete(req);
+    if (authCtx?.kind === 'player') {
+      playerHub.attach(ws, { playerId: authCtx.playerId, address: displayAddress(req) });
+      touchWebSocketClientCount();
+      return;
+    }
+    if (authCtx?.kind === 'ticket') {
+      let set = ticketedSockets.get(authCtx.playerId);
+      if (!set) {
+        set = new Set();
+        ticketedSockets.set(authCtx.playerId, set);
+      }
+      set.add(ws);
+      ws.on('close', () => ticketedSockets.get(authCtx.playerId)?.delete(ws));
+    }
 
     // Read-only graphics viewer — no auth, no actions, just state broadcast.
     try {
@@ -839,8 +1020,15 @@ export function createServer(deps: ServerDeps) {
   }
 
   function close(): Promise<void> {
+    serverClosed = true;
+    unwatchPlayerAssignments();
+    if (clientCountTimer) {
+      clearTimeout(clientCountTimer);
+      clientCountTimer = null;
+    }
     transportEngine?.dispose();
     dataSourcePoller?.dispose();
+    playerHub.dispose();
     return new Promise((resolve, reject) => {
       wss.clients.forEach((client) => client.terminate());
       wss.close(() => {
@@ -849,5 +1037,14 @@ export function createServer(deps: ServerDeps) {
     });
   }
 
-  return { app, httpServer, wss, listen, close, transportEngine };
+  return {
+    app,
+    httpServer,
+    wss,
+    listen,
+    close,
+    transportEngine,
+    /** Spec 25 players: hub (wired to assignments.ts above), registry, tickets, pairing, sessions. */
+    players: { hub: playerHub, registry: playerRegistry, tickets: outputTickets, pairing, sessions: playerSessions },
+  };
 }

@@ -22,6 +22,8 @@
  * others (the app's own output window always does); `?reading=0` stops a
  * display from reporting at all, e.g. a confidence monitor at another size.
  */
+import { FRAME_HOOKS_JS } from '../player-shell/frame-hooks';
+
 export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -88,6 +90,7 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
 <script>
 (function () {
   var qs = new URLSearchParams(location.search);
+${FRAME_HOOKS_JS}
   var scriptEl = document.getElementById('script');
   var flipEl = document.getElementById('flip');
   var ruleEl = document.getElementById('rule');
@@ -329,6 +332,7 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
     prompter = next;
     applyLayout();
     renderScript();
+    pcReady();
   }
 
   // ---- hydration ------------------------------------------------------
@@ -355,7 +359,7 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
   function connect() {
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     try {
-      var query = '/ws?graphics=1';
+      var query = '/ws?graphics=1' + pcTicketQuery();
       if (reportReading) query += '&reading=1' + (primaryDisplay ? '&primary=1' : '');
       ws = new WebSocket(proto + '//' + location.host + query);
     } catch (e) {
@@ -406,4 +410,4 @@ export const PROMPTER_PAGE_HTML = `<!DOCTYPE html>
  * flaky network on a talent tablet.
  */
 export const PROMPTER_CSP =
-  "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws: wss:";
+  "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'self'";

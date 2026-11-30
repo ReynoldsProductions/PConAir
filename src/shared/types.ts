@@ -1,5 +1,6 @@
 // AppState — the single source of truth for all runtime state.
 // Matches specs/02-api-state-contract.md §1.1
+import type { PlayersState } from './players';
 
 export type Mode = 'slides' | 'url' | 'media-library' | 'camera' | 'idle';
 export type ABInstance = 'A' | 'B';
@@ -36,9 +37,14 @@ export interface SlidesState {
   notes: string;
   /** Google's presenter-notes popup is open (capture source). */
   notesOpen: boolean;
-  /** Current/next slide preview images as data URLs (null until captured). */
-  thumbnailCurrent: string | null;
-  thumbnailNext: string | null;
+  /**
+   * Revision counters for the current/next slide preview images (0 = none captured).
+   * The images themselves are NOT in state (they would be re-broadcast to every
+   * socket on each slide change); they live host-side and are fetched from
+   * GET /api/slides/thumbnail/current|next?rev=N. A rev change means "refetch".
+   */
+  thumbnailCurrentRev: number;
+  thumbnailNextRev: number;
   /** Offline mode toggle (cache-warm plumbing; Google blocks true offline presenting). */
   offlineMode: boolean;
   cacheWarmed: boolean;
@@ -56,8 +62,8 @@ export function makeSlidesState(
     backupLoaded: false,
     notes: '',
     notesOpen: false,
-    thumbnailCurrent: null,
-    thumbnailNext: null,
+    thumbnailCurrentRev: 0,
+    thumbnailNextRev: 0,
     offlineMode: false,
     cacheWarmed: false,
     contentKind: 'slides',
@@ -164,15 +170,18 @@ export interface WatchdogState {
 // ---- Software output path (render pages) ----
 
 export type RenderContentType = 'slides' | 'l3' | 'stills' | 'url';
-export type RenderBg = 'transparent' | 'black' | 'white' | 'chroma' | 'opaque';
+export type RenderBg = 'transparent' | 'black' | 'white' | 'chroma' | 'opaque' | 'matte';
 
 export interface RenderOutputState {
   bg: RenderBg;
   /** Used when bg === 'chroma'. */
   chromaColor: string;
-  /** Output claimed for this content type: display id, 'obs', or null (unassigned). */
+  /** Output claimed for this content type: display id, 'obs', `player:<id>:<n>` (spec 25), or null (unassigned). */
   claimedOutput: string | null;
 }
+
+/** packageId -> renderId -> claimed output. */
+export type PackageOutputsState = Record<string, Record<string, string>>;
 
 export type RenderOutputsState = Record<RenderContentType, RenderOutputState>;
 
@@ -324,6 +333,8 @@ export interface PrompterState {
   markerVisible: boolean;
   /** Google Doc source backing the script, when one is attached. */
   doc: PrompterDocState;
+  /** Output claimed for the prompter: display id, `player:<id>:<n>`, or null (unassigned). Spec 25 §3.3. */
+  claimedOutput: string | null;
 }
 
 export function makePrompterState(): PrompterState {
@@ -354,6 +365,7 @@ export function makePrompterState(): PrompterState {
       error: null,
       lastCheckedAt: null,
     },
+    claimedOutput: null,
   };
 }
 
@@ -515,9 +527,16 @@ export interface AppState {
   watchdog: WatchdogState;
   tunnel: TunnelState;
   renderOutputs: RenderOutputsState;
+  /**
+   * Outputs claimed per package render (spec 25 §3.3): packageId -> renderId -> output
+   * (display id, `player:<id>:<n>`). Absent = unassigned.
+   */
+  packageOutputs: PackageOutputsState;
   stageTimer: StageTimerState;
   prompter: PrompterState;
   prompterReading: PrompterReadingState;
+  /** Paired network players (spec 25), keyed by device-owned playerId. */
+  players: PlayersState;
   graphics: GraphicsState;
   camera: CameraState;
 }
@@ -544,7 +563,10 @@ export type ErrorCode =
   | 'AUTH_REQUIRED'
   | 'RATE_LIMITED'
   | 'FORBIDDEN'
-  | 'FILE_TOO_LARGE';
+  | 'FILE_TOO_LARGE'
+  // Spec 25 pairing (src/main/players/pairing.ts)
+  | 'PLAYER_ID_TAKEN'
+  | 'PAIRING_CODE_INVALID';
 
 // ---- Package output presence (spec 16) ----
 // Tracks which render/control pages are actually connected to a package's

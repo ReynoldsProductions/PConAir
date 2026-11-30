@@ -7,6 +7,8 @@
 import type { PrompterState } from '../../shared/types';
 import { makePrompterState } from '../../shared/types';
 import { renderPrompterControls, wirePrompterControls } from '../shared/prompter-controls';
+import { fillOutputSelect } from '../shared/player-outputs';
+import type { PlayersState } from '../../shared/players';
 
 // ── Theme ────────────────────────────────────────────────────────────────────
 // Light is the CSS default. A per-device override wins over the show-wide
@@ -110,8 +112,8 @@ interface SlidesSlice {
   deckUrl: string | null;
   backupLoaded: boolean;
   notes: string;
-  thumbnailCurrent: string | null;
-  thumbnailNext: string | null;
+  thumbnailCurrentRev: number;
+  thumbnailNextRev: number;
   offlineMode: boolean;
   cacheWarmed: boolean;
 }
@@ -148,6 +150,15 @@ function setMsg(text: string): void {
   $('slides-msg').textContent = text;
 }
 
+/** Point an <img> at the host-served thumbnail; only touches src when the revision changes. */
+function setThumb(img: HTMLImageElement, which: 'current' | 'next', rev: number): void {
+  const want = String(rev);
+  if (img.dataset.rev === want) return;
+  img.dataset.rev = want;
+  if (rev) img.src = `/api/slides/thumbnail/${which}?rev=${rev}`;
+  else img.removeAttribute('src');
+}
+
 function renderSlides(slides: SlidesSlice | null): void {
   lastSlides = slides;
   const loaded = slides !== null && !slides.isLoading;
@@ -166,10 +177,11 @@ function renderSlides(slides: SlidesSlice | null): void {
   ($('btn-next') as HTMLButtonElement).disabled = !loaded || slides.slideIndex >= slides.slideCount - 1;
 
   const strip = $('slide-strip');
-  const hasThumb = Boolean(slides?.thumbnailCurrent || slides?.thumbnailNext);
-  strip.hidden = !hasThumb;
-  ($('thumb-current') as HTMLImageElement).src = slides?.thumbnailCurrent ?? '';
-  ($('thumb-next') as HTMLImageElement).src = slides?.thumbnailNext ?? '';
+  const curRev = slides?.thumbnailCurrentRev ?? 0;
+  const nextRev = slides?.thumbnailNextRev ?? 0;
+  strip.hidden = !(curRev || nextRev);
+  setThumb($('thumb-current') as HTMLImageElement, 'current', curRev);
+  setThumb($('thumb-next') as HTMLImageElement, 'next', nextRev);
 
   $('offline-chip').hidden = !(slides?.offlineMode && slides.cacheWarmed);
   $('backup-chip').hidden = !slides?.backupLoaded;
@@ -268,12 +280,14 @@ function connectWs(): void {
         renderTunnel((msg.payload.tunnel as TunnelSlice | undefined) ?? null);
         renderStills((msg.payload.mediaLibrary as StillsSlice | null) ?? null);
         renderOutputCards((msg.payload.renderOutputs as RenderOutputs | undefined) ?? null);
+        updateClaimState(msg.payload);
         renderLiveStatus(msg.payload);
         renderUrlState(msg.payload);
         renderStageTimer((msg.payload.stageTimer as StageTimerSlice | undefined) ?? null);
         renderPrompter((msg.payload.prompter as PrompterSlice | undefined) ?? null);
         if (msg.payload.prompter) promptControlsUpdate?.(msg.payload.prompter as unknown as PrompterState);
       } else if (msg.type === 'state_patch' && msg.payload) {
+        updateClaimState(msg.payload);
         if ('slides' in msg.payload) {
           renderSlides((msg.payload.slides as SlidesSlice | null) ?? null);
         }
@@ -853,10 +867,24 @@ async function refreshPackages(): Promise<void> {
           );
         });
         row.appendChild(copy);
+        const sel = document.createElement('select');
+        sel.className = 'settings-input';
+        sel.style.maxWidth = '220px';
+        sel.setAttribute('aria-label', `Send ${r.label} to output`);
+        sel.dataset.pkgOutput = pkg.id;
+        sel.dataset.renderId = r.id;
+        sel.addEventListener('change', async () => {
+          const res = await api(`/api/packages/${encodeURIComponent(pkg.id)}/render/${encodeURIComponent(r.id)}/output`, {
+            output: sel.value || null,
+          });
+          if (!res.ok) $('pkg-msg').textContent = res.error ?? 'Failed';
+        });
+        row.appendChild(sel);
       }
       card.appendChild(row);
       list.appendChild(card);
     }
+    refreshOutputSelects();
     if (data.errors.length > 0) {
       const err = document.createElement('div');
       err.className = 'card';
@@ -878,7 +906,7 @@ function wirePackagesPage(): void {
 // ---- Per-page output controls (software output path) ----
 
 interface RenderOutput {
-  bg: 'transparent' | 'black' | 'white' | 'chroma' | 'opaque';
+  bg: 'transparent' | 'black' | 'white' | 'chroma' | 'opaque' | 'matte';
   chromaColor: string;
   claimedOutput: string | null;
 }
@@ -892,9 +920,40 @@ const OUTPUT_PAGES: Array<{ type: keyof RenderOutputs; page: string }> = [
   { type: 'url', page: 'page-urls' },
 ];
 
+// ---- Output claims incl. network players (spec 25 §3.3) ----
+
+let livePlayers: PlayersState = {};
+let livePackageOutputs: Record<string, Record<string, string>> = {};
+let livePrompterClaim: string | null = null;
+
+function updateClaimState(payload: Record<string, unknown>): void {
+  if ('players' in payload) livePlayers = (payload.players as PlayersState | undefined) ?? {};
+  if ('packageOutputs' in payload) {
+    livePackageOutputs = (payload.packageOutputs as Record<string, Record<string, string>> | undefined) ?? {};
+  }
+  if ('prompter' in payload) {
+    livePrompterClaim = (payload.prompter as { claimedOutput?: string | null } | undefined)?.claimedOutput ?? null;
+  }
+  refreshOutputSelects();
+}
+
+function refreshOutputSelects(): void {
+  const fill = (sel: HTMLSelectElement | null, current: string | null): void => {
+    if (sel && document.activeElement !== sel) fillOutputSelect(sel, livePlayers, current);
+  };
+  for (const { type } of OUTPUT_PAGES) {
+    fill(document.getElementById(`out-sel-${type}`) as HTMLSelectElement | null, lastOutputs?.[type].claimedOutput ?? null);
+  }
+  fill(document.getElementById('pt-output-sel') as HTMLSelectElement | null, livePrompterClaim);
+  document.querySelectorAll<HTMLSelectElement>('select[data-pkg-output]').forEach((sel) => {
+    fill(sel, livePackageOutputs[sel.dataset.pkgOutput!]?.[sel.dataset.renderId!] ?? null);
+  });
+}
+
 function renderOutputCards(outputs: RenderOutputs | null): void {
   lastOutputs = outputs;
   if (!outputs) return;
+  refreshOutputSelects();
   for (const { type } of OUTPUT_PAGES) {
     const bgSel = document.getElementById(`out-bg-${type}`) as HTMLSelectElement | null;
     const chroma = document.getElementById(`out-chroma-${type}`) as HTMLInputElement | null;
@@ -920,9 +979,13 @@ function wireOutputCards(): void {
           <option value="white">White (luma)</option>
           <option value="chroma">Chroma color</option>
           <option value="opaque">Opaque</option>
+          <option value="matte">Matte (key signal)</option>
         </select>
         <input id="out-chroma-${type}" type="color" value="#00b140" style="width:44px;height:36px;border:1px solid var(--border);border-radius:6px;background:var(--surface);" />
         <button id="out-copy-${type}" class="small-btn">Copy OBS URL</button>
+      </div>
+      <div class="goto-row" style="margin-top:10px;">
+        <select id="out-sel-${type}" class="settings-input" aria-label="Send to output"></select>
       </div>
       <p class="hint-line" style="color:var(--text-dim)">Live status: <span id="out-status-${type}">—</span> · Claimed output: <span id="out-claimed-${type}">unassigned</span></p>
       <p class="hint-line" id="out-msg-${type}"></p>`;
@@ -931,6 +994,11 @@ function wireOutputCards(): void {
     document.getElementById(`out-bg-${type}`)!.addEventListener('change', async () => {
       const bg = (document.getElementById(`out-bg-${type}`) as HTMLSelectElement).value;
       const r = await api(`/api/render/${type}/background`, { bg });
+      (document.getElementById(`out-msg-${type}`) as HTMLElement).textContent = r.ok ? '' : r.error ?? 'Failed';
+    });
+    document.getElementById(`out-sel-${type}`)!.addEventListener('change', async (e) => {
+      const output = (e.target as HTMLSelectElement).value || null;
+      const r = await api(`/api/render/${type}/output`, { output });
       (document.getElementById(`out-msg-${type}`) as HTMLElement).textContent = r.ok ? '' : r.error ?? 'Failed';
     });
     document.getElementById(`out-chroma-${type}`)!.addEventListener('change', async () => {
@@ -1444,7 +1512,22 @@ async function hydratePrompter(): Promise<void> {
   }
 }
 
+function wirePrompterOutput(): void {
+  const sub = document.querySelector('#page-prompter .sub');
+  if (!sub || document.getElementById('pt-output-sel')) return;
+  const sel = document.createElement('select');
+  sel.id = 'pt-output-sel';
+  sel.className = 'settings-input';
+  sel.setAttribute('aria-label', 'Send prompter to output');
+  sel.addEventListener('change', () => {
+    void api('/api/prompter/output', { output: sel.value || null });
+  });
+  sub.insertAdjacentElement('afterend', sel);
+  refreshOutputSelects();
+}
+
 function wirePrompterPage(): void {
+  wirePrompterOutput();
   $('pt-toggle').addEventListener('click', () => {
     haptic();
     void api('/api/prompter/toggle');
