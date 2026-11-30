@@ -87,3 +87,28 @@ export function createWebrtcSourcesStore(opts: {
 }
 
 export type WebrtcSourcesStore = ReturnType<typeof createWebrtcSourcesStore>;
+
+/**
+ * Shape check for sources arriving in an imported profile bundle. The origin
+ * allowlist is a per-host app setting, so it isn't applied here: a source for
+ * an origin this host doesn't allow is kept and refused at assignment time.
+ */
+export function validateImportedWebrtcSources(raw: unknown): { ok: true; value: WebrtcSource[] } | { ok: false; errors: string[] } {
+  if (raw === undefined) return { ok: true, value: [] };
+  if (!Array.isArray(raw)) return { ok: false, errors: ['webrtcSources must be an array'] };
+  const errors: string[] = [];
+  const value: WebrtcSource[] = [];
+  const ids = new Set<string>();
+  raw.forEach((s, i) => {
+    const r = s as Partial<WebrtcSource> | null;
+    if (!r || typeof r !== 'object') { errors.push(`webrtcSources[${i}] is not an object`); return; }
+    if (typeof r.id !== 'string' || r.id === '' || r.id.length > 64 || ids.has(r.id)) { errors.push(`webrtcSources[${i}].id is missing, too long or duplicated`); return; }
+    if (typeof r.name !== 'string' || r.name.trim() === '' || r.name.trim().length > NAME_MAX) { errors.push(`webrtcSources[${i}].name is invalid`); return; }
+    let proto = '';
+    try { proto = typeof r.url === 'string' ? new URL(r.url).protocol : ''; } catch { proto = ''; }
+    if (proto !== 'https:' && proto !== 'http:') { errors.push(`webrtcSources[${i}].url must be an http(s) URL`); return; }
+    ids.add(r.id);
+    value.push({ id: r.id, name: r.name.trim(), url: r.url as string });
+  });
+  return errors.length ? { ok: false, errors } : { ok: true, value };
+}

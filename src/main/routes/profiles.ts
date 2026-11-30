@@ -1,3 +1,4 @@
+import { validateImportedWebrtcSources } from '../webrtc-sources';
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -155,6 +156,14 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
         return;
       }
       body.outputClaims = claims.value;
+    }
+    if (body.webrtcSources !== undefined) {
+      const sources = validateImportedWebrtcSources(body.webrtcSources);
+      if (!sources.ok) {
+        res.status(400).json({ error: { code: 'INVALID_MODE', message: sources.errors.join('; ') } });
+        return;
+      }
+      body.webrtcSources = sources.value;
     }
     const next = patchShowProfile(cur, body);
     writeProfile(d.paths, next, 'automatic');
