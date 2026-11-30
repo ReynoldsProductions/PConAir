@@ -4,7 +4,7 @@
 // we could trust, and the heartbeat/ready timers need to be stepped).
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { PLAYER_PAGE_HTML } from '../src/main/player-shell/page';
+import { PLAYER_PAGE_HTML, renderPlayerPage } from '../src/main/player-shell/page';
 import { PLAYER_HEARTBEAT_MS } from '../src/shared/players';
 import { checkWebrtcUrl } from '../src/shared/webrtc-sources';
 
@@ -72,10 +72,10 @@ interface Booted {
   visible(): HTMLIFrameElement | undefined;
 }
 
-function boot(query = '?id=lectern', opts: { stored?: Record<string, string> } = {}): Booted {
+function boot(query = '?id=lectern', opts: { stored?: Record<string, string>; frameOrigins?: string[] } = {}): Booted {
   FakeSocket.all = [];
   const vc = new VirtualConsole();
-  const dom = new JSDOM(PLAYER_PAGE_HTML, {
+  const dom = new JSDOM(renderPlayerPage(opts.frameOrigins), {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     url: 'http://pconair.test/player/' + query,
@@ -102,11 +102,14 @@ function boot(query = '?id=lectern', opts: { stored?: Record<string, string> } =
     if (next instanceof Error) throw next;
     return { ok: true, status: 200, json: async () => next };
   };
+  const reloads = { count: 0 };
+  (win as any).__reloads = reloads;
   const shell = win.PConAirPlayer.create({
     win, fetch: fetchFake, WebSocket: FakeSocket as any,
     setTimeout: clock.setTimeout, clearTimeout: clock.clear,
     setInterval: clock.setInterval, clearInterval: clock.clear,
     raf: clock.raf, now: clock.now,
+    reload: () => { reloads.count++; },
   });
   const b: Booted = {
     win, doc: win.document, clock, calls, pairResponses, statusResponses, sessionResponses, shell,
@@ -410,6 +413,27 @@ describe('assignment', () => {
     const b = await bootPaired();
     b.sock().host({ type: 'assign', index: 1, url: '/render/l3' });
     expect(b.frames()).toHaveLength(0);
+  });
+});
+
+describe('frame policy refresh', () => {
+  const NEW = 'https://guest.example';
+  it('reloads once for a fresh CSP when the host allows an origin this page cannot frame', async () => {
+    const b = boot('?id=lectern', { stored: { 'pconair.player.token.lectern': 't' }, frameOrigins: ['https://vdo.ninja'] });
+    b.shell.start(); await b.flush(); b.sock().open();
+    b.sock().host({ type: 'assign', index: 0, kind: 'webrtc-link', url: NEW + '/?view=x', allowedOrigins: ['https://vdo.ninja', NEW] });
+    expect(b.win.__reloads.count).toBe(1);
+    expect(b.frames()).toHaveLength(0);
+    // Same origin again within the guard window: no reload loop, an error instead.
+    b.sock().host({ type: 'assign', index: 0, kind: 'webrtc-link', url: NEW + '/?view=y', allowedOrigins: ['https://vdo.ninja', NEW] });
+    expect(b.win.__reloads.count).toBe(1);
+    expect(b.sock().sent.some((m) => m.type === 'error' && /frame policy/.test(m.message))).toBe(true);
+  });
+
+  it('serves the CSP origins to the page and drops anything that is not a plain origin', () => {
+    const html = renderPlayerPage(['https://vdo.ninja', 'http://192.168.1.22:8900', '"><script>x</script>']);
+    expect(html).toContain('<meta name="pconair-frame-origins" content="https://vdo.ninja http://192.168.1.22:8900" />');
+    expect(html).not.toContain('<script>x</script>');
   });
 });
 

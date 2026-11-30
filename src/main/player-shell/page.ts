@@ -71,6 +71,12 @@ const PLAYER_SCRIPT = String.raw`
     var body = doc.body;
     var q = new win.URLSearchParams(loc.search);
 
+    // Origins this page's CSP lets it frame, as served (spec 25 §3.12). When the
+    // host allows a link origin that isn't here, the page must reload to get a
+    // CSP that includes it.
+    var metaOrigins = doc.querySelector('meta[name="pconair-frame-origins"]');
+    // No meta tag (an embedder that doesn't advertise its policy): don't second-guess it.
+    var cspOrigins = metaOrigins ? (metaOrigins.getAttribute('content') || '').split(' ').filter(Boolean) : null;
     var urlId = q.get('id');
     if (!ID_RE.test(urlId || '')) urlId = null;
     var idleMode = q.get('idle') === 'slate' || q.get('idle') === 'code' ? q.get('idle') : 'black';
@@ -440,6 +446,22 @@ const PLAYER_SCRIPT = String.raw`
       if (link) {
         var problem = linkProblem(msg.url, msg.allowedOrigins);
         if (problem) { sendError(OUTPUT, 'rejected webrtc link: ' + problem); return; }
+        var linkOrigin = new win.URL(msg.url).origin;
+        if (cspOrigins && cspOrigins.indexOf(linkOrigin) < 0) {
+          // Allowed by the host since this page loaded: reload for a fresh CSP
+          // (the host replays the assignment on reconnect). Guarded so a host
+          // that keeps sending an origin its CSP won't include can't loop us.
+          var guardKey = 'pconair.player.cspReload.' + linkOrigin;
+          var last = 0;
+          try { last = Number(win.sessionStorage.getItem(guardKey)) || 0; } catch (e) { last = 0; }
+          if (env.now() - last > 60000) {
+            try { win.sessionStorage.setItem(guardKey, String(env.now())); } catch (e) { /* blocked */ }
+            env.reload();
+            return;
+          }
+          sendError(OUTPUT, 'rejected webrtc link: origin ' + linkOrigin + ' is not in this page\'s frame policy');
+          return;
+        }
       } else if (!sameOriginPath(msg.url)) {
         sendError(OUTPUT, 'rejected assignment: only same-origin paths can be shown');
         return;
@@ -554,17 +576,23 @@ const PLAYER_SCRIPT = String.raw`
       clearInterval: window.clearInterval.bind(window),
       raf: window.requestAnimationFrame.bind(window),
       now: function () { return Date.now(); },
+      reload: function () { window.location.reload(); },
     }).start();
   }
 })();
 `;
 
-export const PLAYER_PAGE_HTML = `<!DOCTYPE html>
+/** The shell page, with the frame origins its CSP will allow advertised to the script. */
+export function renderPlayerPage(frameOrigins?: readonly string[]): string {
+  const originsMeta = frameOrigins
+    ? `\n<meta name="pconair-frame-origins" content="${frameOrigins.filter(isPlainOrigin).join(' ')}" />`
+    : '';
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="color-scheme" content="dark" />
+<meta name="color-scheme" content="dark" />${originsMeta}
 <title>PConAir player</title>
 <style>${PLAYER_CSS}</style>
 </head>
@@ -583,6 +611,9 @@ export const PLAYER_PAGE_HTML = `<!DOCTYPE html>
 <script>${PLAYER_SCRIPT.replace('__HEARTBEAT_MS__', String(PLAYER_HEARTBEAT_MS)).replace('__SESSION_PATH__', PLAYER_SESSION_PATH).replace('__SESSION_HEADER__', PLAYER_SESSION_TOKEN_HEADER)}</script>
 </body>
 </html>`;
+}
+
+export const PLAYER_PAGE_HTML = renderPlayerPage();
 
 /**
  * Same posture as the prompter page: one inline script and stylesheet. The
@@ -590,9 +621,14 @@ export const PLAYER_PAGE_HTML = `<!DOCTYPE html>
  * (spec 25 §3.12) and opens only its own sockets. Built per request so an
  * allowlist change reaches the next page load.
  */
+/** Only plain origins reach the header or the page; anything else could inject directives or markup. */
+function isPlainOrigin(o: string): boolean {
+  return /^https?:\/\/[A-Za-z0-9.\-[\]:]+$/.test(o);
+}
+
 export function buildPlayerCsp(allowedOrigins: readonly string[]): string {
   // Only plain origins reach the header; anything else would be a way to inject directives.
-  const origins = allowedOrigins.filter((o) => /^https?:\/\/[A-Za-z0-9.\-[\]:]+$/.test(o));
+  const origins = allowedOrigins.filter(isPlainOrigin);
   const frameSrc = ["'self'", ...origins].join(' ');
   return `default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src ${frameSrc}; connect-src 'self' ws: wss:; frame-ancestors 'none'`;
 }

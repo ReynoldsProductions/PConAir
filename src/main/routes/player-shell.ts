@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { PLAYER_PAGE_HTML, buildPlayerCsp } from '../player-shell/page';
+import { renderPlayerPage, buildPlayerCsp } from '../player-shell/page';
 
 /**
  * GET /player/ — the tier 1 network output shell (spec 25 §3.2).
@@ -13,9 +13,10 @@ export function createPlayerShellRouter(getAllowedWebrtcOrigins: () => readonly 
   const router = Router();
   router.get('/player', (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Content-Security-Policy', buildPlayerCsp(getAllowedWebrtcOrigins()));
+    const origins = getAllowedWebrtcOrigins();
+    res.setHeader('Content-Security-Policy', buildPlayerCsp(origins));
     res.setHeader('Cache-Control', 'no-store, must-revalidate');
-    res.send(PLAYER_PAGE_HTML);
+    res.send(renderPlayerPage(origins));
   });
   return router;
 }
