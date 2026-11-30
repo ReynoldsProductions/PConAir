@@ -1,5 +1,5 @@
 import { makePrompterState, makePrompterReadingState, makeCameraState, type AppState } from '../../shared/types';
-import { makePlayersState } from '../../shared/players';
+import { makeHostStreamsState, makePlayersState } from '../../shared/players';
 
 export type StateListener = (state: AppState) => void;
 
@@ -41,6 +41,9 @@ const DEFAULT_STATE: AppState = {
     url: { bg: 'opaque', chromaColor: '#00b140', claimedOutput: null },
   },
   packageOutputs: {},
+  sourceOutputs: {},
+  webrtcSources: [],
+  webrtcAllowedOrigins: [],
   stageTimer: {
     overlayEnabled: false,
     overlayPosition: 'bottom-left',
@@ -51,6 +54,7 @@ const DEFAULT_STATE: AppState = {
   prompter: makePrompterState(),
   prompterReading: makePrompterReadingState(),
   players: makePlayersState(),
+  hostStreams: makeHostStreamsState(),
   graphics: { scoreboard: null, lowerThirds: { left: null, right: null } },
   camera: makeCameraState(),
 };

@@ -2,7 +2,15 @@
 // doesn't match the schema exactly is junk and returns null. Unknown extra
 // keys are ignored (never read or copied), so later phases can add fields.
 
-import { MAX_PLAYER_OUTPUTS, type PlayerHelloOutput, type PlayerMsg, type PlayerTier } from '../../shared/players';
+import {
+  MAX_PLAYER_OUTPUTS,
+  type PlayerHeartbeatOutput,
+  type PlayerHelloOutput,
+  type PlayerMsg,
+  type PlayerTier,
+  type ReceivedVideo,
+} from '../../shared/players';
+import { parseRtcPlayerMsg } from './rtc-messages';
 import { isPlayerTier } from './registry';
 
 export const MAX_LABEL_CHARS = 64;
@@ -62,7 +70,7 @@ function parseHello(o: Obj): PlayerMsg | null {
 function parseHeartbeat(o: Obj, known: ReadonlySet<number>): PlayerMsg | null {
   if (!Number.isSafeInteger(o.seq) || (o.seq as number) < 0) return null;
   if (!Array.isArray(o.outputs) || o.outputs.length > MAX_PLAYER_OUTPUTS) return null;
-  const outputs: { index: number; fps: number | null; showing: string | null }[] = [];
+  const outputs: PlayerHeartbeatOutput[] = [];
   const seen = new Set<number>();
   for (const raw of o.outputs) {
     if (!isObj(raw) || !isIndex(raw.index) || !known.has(raw.index) || seen.has(raw.index)) return null;
@@ -71,9 +79,24 @@ function parseHeartbeat(o: Obj, known: ReadonlySet<number>): PlayerMsg | null {
     const showing = raw.showing === null ? null : cleanString(raw.showing, MAX_URL_CHARS);
     if (raw.showing !== null && showing === null) return null;
     seen.add(raw.index);
-    outputs.push({ index: raw.index, fps, showing });
+    const out: PlayerHeartbeatOutput = { index: raw.index, fps, showing };
+    if (raw.received !== undefined) {
+      const received = parseReceived(raw.received);
+      if (received === undefined) return null;
+      out.received = received;
+    }
+    outputs.push(out);
   }
   return { type: 'heartbeat', seq: o.seq as number, outputs };
+}
+
+/** undefined = invalid. */
+function parseReceived(v: unknown): ReceivedVideo | null | undefined {
+  if (v === null) return null;
+  if (!isObj(v) || !isIntIn(v.width, 0, MAX_DIMENSION) || !isIntIn(v.height, 0, MAX_DIMENSION)) return undefined;
+  const fps = v.fps === null || v.fps === undefined ? null : v.fps;
+  if (fps !== null && !isNumIn(fps, 0, MAX_RATE)) return undefined;
+  return { width: v.width, height: v.height, fps };
 }
 
 /**
@@ -97,6 +120,9 @@ export function parsePlayerMsg(v: unknown, known: ReadonlySet<number> | null): P
       if (typeof v.message !== 'string' || v.message.length > MAX_ERROR_CHARS) return null;
       return { type: 'error', index: v.index, message: v.message };
     }
+    case 'rtc_answer':
+    case 'rtc_ice':
+      return parseRtcPlayerMsg(v, known);
     default:
       return null;
   }

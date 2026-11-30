@@ -142,7 +142,13 @@ export function createUrlWindowManager(config: UrlWindowConfig) {
     return win && !win.isDestroyed() ? win : null;
   }
 
-  return { initialize, loadUrl, showInstance, getActiveWindow, destroy };
+  /** One instance's window, shown or not (spec 25 §3.12: host streams capture each instance). */
+  function getInstanceWindow(instance: ABInstance): BrowserWindow | null {
+    const win = instance === 'A' ? windowA : windowB;
+    return win && !win.isDestroyed() ? win : null;
+  }
+
+  return { initialize, loadUrl, showInstance, getActiveWindow, getInstanceWindow, destroy };
 }
 
 export type UrlWindowManager = ReturnType<typeof createUrlWindowManager>;

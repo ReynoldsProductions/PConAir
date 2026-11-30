@@ -88,3 +88,76 @@ A 30-minute, 24-player run with `--churn`, against a host on the LAN, ends with 
 - churn bursts show about one `connectionStatus` patch per burst, not one per dropped player.
 
 `tests/sim-players.test.ts` runs the same core for 6 players over 5 s against `createFullServer` on every test run.
+
+## WebRTC sources
+
+Spec 25 section 3.12, item 1. An admin saves VDO.Ninja *view* links as named sources, and operators show one on a player output. VDO.Ninja carries the video peer to peer, so PConAir adds no media code: the player just frames the link.
+
+**Allowed origins.** An admin setting, `webrtcAllowedOrigins` in the app settings (`GET` and `PATCH /api/app-settings`, or Admin, WebRTC Sources). The default is `["https://vdo.ninja"]`. Add a self-hosted instance to it, for example `http://192.168.1.22:8900`; no address is built in. Rules:
+
+- Entries are origins (scheme, host, port). `https:` is required, except `http:` for localhost, RFC 1918 (10/8, 172.16/12, 192.168/16) and Tailscale (100.64/10) addresses, because a self-hosted instance on the LAN may be plain http. Names such as `*.local` or MagicDNS hosts are not recognized as private; use the IP.
+- A source URL whose origin isn't listed is refused when it's saved (`400 WEBRTC_ORIGIN_NOT_ALLOWED`) and when it's assigned. A saved source whose origin is later removed from the list stays in the list, marked not allowed, and shows nothing until the origin comes back.
+- The host sends the current list with every `webrtc-link` assign, and the shell checks it again. The `/player/` CSP `frame-src` is built per request from the list.
+
+**Saved sources** live in the active show profile (`webrtcSources`, next to URL presets and prompter scripts), so they travel with an exported profile. Each is `{ id, name, url }`.
+
+| Endpoint | Auth | |
+|---|---|---|
+| `GET /api/webrtc-sources` | operator | `{ sources: [{ id, name, url, allowed }], allowedOrigins }` |
+| `POST /api/admin/webrtc-sources` | admin | `{ id?, name, url }`: creates (201) or, with an `id`, updates (200) |
+| `DELETE /api/admin/webrtc-sources/:id` | admin | also releases the source's output |
+| `POST /api/webrtc-sources/:id/output` | operator | `{ output: "player:<id>:<n>" \| null }` |
+
+**Assigning.** A source claims an output like any other content: one output shows one thing, so claiming `player:lectern:0` for a source replaces whatever that output showed, and the reverse. The player receives `assign { kind: 'webrtc-link', url, allowedOrigins }` (no ticket). The `url` is the saved link plus `cleanoutput` and `noaudio` where absent (VDO.Ninja's own view parameters, also accepted as `clean` and `na`). Video only: players have no audio (spec section 8).
+
+**Local display outputs are not supported.** The host has no local output window for content types today (a display id in `claimedOutput` is advisory), so sources can be sent to player outputs only; a display id is refused with a 400.
+
+**Companion.** The action *Send WebRTC Source to Player Output* has a source dropdown and an output dropdown (`Unassigned` releases). It dispatches `webrtc_source_to_output { source, output }`, where `source` is an id or a name.
+
+**Fidelity.** A cross-origin frame can't be measured from the shell, and the shell doesn't inject anything into it. The output's `fps` is `null` while a WebRTC source shows, and the resolution and frame rate are whatever the sender sends. Measure them in `chrome://webrtc-internals` on the player.
+
+**Contract changes (additive).** `assign` gains an optional `allowedOrigins: string[]` (only for `kind: 'webrtc-link'`); `AppState` gains `webrtcSources`, `sourceOutputs` and `webrtcAllowedOrigins`; `ErrorCode` gains `WEBRTC_ORIGIN_NOT_ALLOWED`; a show profile gains `webrtcSources` (older profiles load with `[]`).
+
+## Streamed Slides and URLs
+
+Only the host is signed in to Google and to any site a URL needs, so players never render Slides or URLs themselves. The host captures its own Slides and URL windows and sends them to players as **WebRTC video** (spec 25 §3.12, phase 2). Players never sign in anywhere.
+
+### What the operator sees
+
+- Claim **Slides** or **URL** for a player output as usual. The output first shows the snapshot page (the 1280-px slide still, or the URL banner). As soon as the host's capture of that window is live, the output switches to the stream. The switch happens only after the player has decoded the stream's first frame, so there is no blank frame.
+- There is one stream per window instance: `slides-a`, `slides-b`, `url-a`, `url-b`. A claim follows the active A/B instance, like the local output. During an A/B swap the output keeps the old instance's stream until the new one is live, and the old capture is released 5 s later.
+- If a player's connection drops, the output **holds its last frame** (no warning on screen, §3.4). The host re-offers a fresh connection, and the new picture replaces the frozen one once it decodes. **Reload** on a streamed output asks the host for a fresh connection.
+- If capture isn't available (no deck loaded, no URL in that instance, streaming turned off, the capture page restarting, or outside the desktop app), the output shows the snapshot page instead.
+- Streamed video is opaque (no alpha) and roughly 100–300 ms behind the host. Keyed graphics never go this way: L3, stills, packages and the prompter are still drawn on the player from state.
+
+### Settings (`PATCH /api/app-settings`, admin)
+
+```json
+{ "playerStreams": { "enabled": true, "maxBitrateKbps": 6000, "fps": 30, "maxDirectPeers": 4, "iceServers": [] } }
+```
+
+| Setting | Default | Notes |
+|---|---|---|
+| `enabled` | `true` | Off = Slides and URLs on players are always the snapshot page. |
+| `maxBitrateKbps` | 6000 | Per peer connection, 250–50 000. Under congestion the encoder drops frames rather than blurring text (`degradationPreference: maintain-resolution`, `contentHint: detail`). |
+| `fps` | 30 | Capture and encode ceiling, 1–60. A static slide sends almost nothing. |
+| `maxDirectPeers` | 4 | Each player output that streams is one peer connection and **one encode** on the host. Outputs past the cap show the snapshot, and Health says which. Raise it only if the host has CPU headroom; a relay (SFU) is the planned answer to many outputs. |
+| `iceServers` | `[]` | Empty = host candidates only, which is right on a LAN and over Tailscale. Add a TURN server (for example the homelab coturn) only for players across the open internet: `{ "urls": "turn:host:3478", "username": "…", "credential": "…" }`. Only `stun:`, `stuns:`, `turn:` and `turns:` URLs are accepted. Credentials are never returned by `GET /api/app-settings` (it shows `hasCredential`), and sending the list back without a credential keeps the stored one. ICE servers never go into app state; players receive them inside each offer. |
+
+### Health
+
+`/admin/health` has a **Host streams** table: each stream, whether it's live, its capture size and frame rate, connected peers and total send bitrate. Warnings appear there when the peer cap is reached (with the outputs on the snapshot), when streaming is on but the capture page isn't connected, and when a capture fails. In the Players table, a streamed output shows the resolution and frame rate the player reports it is actually decoding.
+
+### How it works
+
+- **Capture:** a hidden, offscreen publisher window (`src/main/players/stream-capture-window.ts`) loads `/player/publisher` from this host and captures each Slides or URL window with Chromium **tab capture** (`webContents.getMediaSourceId()` + `getUserMedia({ chromeMediaSource: 'tab' })`). It reads the window's own frames, so it needs no Screen Recording permission, doesn't depend on the window being on a display, and works on hidden and `offscreen: true` windows too, which is what a headless host (phase 5) needs. Each peer gets its own clone of the track; a new clone asks for a fresh frame, so a player that joins on a static slide still gets a picture.
+- **Signalling** rides the existing sockets. Host → player: `rtc_offer { index, streamId, sdp, iceServers }`, `rtc_ice`. Player → host: `rtc_answer { index, streamId, sdp }`, `rtc_ice { index, streamId, candidate | null }`. These are additive to the player protocol. An answer may be up to 20 KB; every other player message keeps the 8 KB cap. Messages for a stream the output isn't assigned are dropped.
+- **The publisher socket** is `/ws?publisher=1`, accepted only from loopback, never through the tunnel, and only with a per-boot secret in `Sec-WebSocket-Protocol` (`pconair-publisher, tok.<secret>`). It receives no app state.
+- **NAT:** players' host candidates are often mDNS-obfuscated (`*.local`) because the player page never asks for camera access. That's fine: the host's own candidates are real addresses, so the player connects to the host directly on a LAN or over Tailscale.
+- **Codec:** whatever the two Chromiums negotiate (VP8 first by default). A Raspberry Pi 5 has no H.264 hardware decoder, so software VP8 is the expected path there.
+
+### What has been verified, and what hasn't
+
+- Verified headless (Chromium 1228, software GL): a stand-in publisher page sending a 1920×1080 `canvas.captureStream(30)` through this signalling to a real `/player/` page. The player decoded 1920×1080 at about 25 fps with no dropped frames, at about 1.1 Mbps of animated content, and showed live video 0.3 s after page load. A re-offer on static content swapped to the new connection in 0.9 s while the old frame held. When the publisher went away, the output fell back to the snapshot page.
+- Verified under Electron 44.4.5 + Xvfb (software GL): tab capture of shown, hidden and offscreen windows delivers 1920×1080 frames (13–16 fps on that rig, CPU-bound), and a cloned track on a static window gets a frame at once.
+- **Not verified:** the full Electron app capturing a real Google Slides deck to a player; tab capture and its permission behavior on macOS; bitrate, delay and dropped frames on a Pi 5 player, on the LAN and over Tailscale (spec §5 phase 2's exit test); behavior through a TURN relay.

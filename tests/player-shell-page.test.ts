@@ -4,8 +4,9 @@
 // we could trust, and the heartbeat/ready timers need to be stepped).
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { PLAYER_PAGE_HTML } from '../src/main/player-shell/page';
+import { PLAYER_PAGE_HTML, renderPlayerPage } from '../src/main/player-shell/page';
 import { PLAYER_HEARTBEAT_MS } from '../src/shared/players';
+import { checkWebrtcUrl } from '../src/shared/webrtc-sources';
 
 interface Timer { id: number; at: number; every: number | null; fn: () => void }
 
@@ -71,10 +72,10 @@ interface Booted {
   visible(): HTMLIFrameElement | undefined;
 }
 
-function boot(query = '?id=lectern', opts: { stored?: Record<string, string> } = {}): Booted {
+function boot(query = '?id=lectern', opts: { stored?: Record<string, string>; frameOrigins?: string[] } = {}): Booted {
   FakeSocket.all = [];
   const vc = new VirtualConsole();
-  const dom = new JSDOM(PLAYER_PAGE_HTML, {
+  const dom = new JSDOM(renderPlayerPage(opts.frameOrigins), {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     url: 'http://pconair.test/player/' + query,
@@ -101,11 +102,14 @@ function boot(query = '?id=lectern', opts: { stored?: Record<string, string> } =
     if (next instanceof Error) throw next;
     return { ok: true, status: 200, json: async () => next };
   };
+  const reloads = { count: 0 };
+  (win as any).__reloads = reloads;
   const shell = win.PConAirPlayer.create({
     win, fetch: fetchFake, WebSocket: FakeSocket as any,
     setTimeout: clock.setTimeout, clearTimeout: clock.clear,
     setInterval: clock.setInterval, clearInterval: clock.clear,
     raf: clock.raf, now: clock.now,
+    reload: () => { reloads.count++; },
   });
   const b: Booted = {
     win, doc: win.document, clock, calls, pairResponses, statusResponses, sessionResponses, shell,
@@ -397,7 +401,7 @@ describe('assignment', () => {
     expect(hb.outputs[0].showing).toBeNull();
   });
 
-  it.each(['webrtc-link', 'stream'])('treats kind %s as idle and reports unsupported', async (kind) => {
+  it.each(['bogus'])('treats kind %s as idle and reports unsupported', async (kind) => {
     const b = await bootPaired();
     b.sock().host({ type: 'assign', index: 0, kind, url: 'https://vdo.ninja/?view=x', streamId: 's' });
     expect(b.frames()).toHaveLength(0);
@@ -409,6 +413,163 @@ describe('assignment', () => {
     const b = await bootPaired();
     b.sock().host({ type: 'assign', index: 1, url: '/render/l3' });
     expect(b.frames()).toHaveLength(0);
+  });
+});
+
+describe('frame policy refresh', () => {
+  const NEW = 'https://guest.example';
+  it('reloads once for a fresh CSP when the host allows an origin this page cannot frame', async () => {
+    const b = boot('?id=lectern', { stored: { 'pconair.player.token.lectern': 't' }, frameOrigins: ['https://vdo.ninja'] });
+    b.shell.start(); await b.flush(); b.sock().open();
+    b.sock().host({ type: 'assign', index: 0, kind: 'webrtc-link', url: NEW + '/?view=x', allowedOrigins: ['https://vdo.ninja', NEW] });
+    expect(b.win.__reloads.count).toBe(1);
+    expect(b.frames()).toHaveLength(0);
+    // Same origin again within the guard window: no reload loop, an error instead.
+    b.sock().host({ type: 'assign', index: 0, kind: 'webrtc-link', url: NEW + '/?view=y', allowedOrigins: ['https://vdo.ninja', NEW] });
+    expect(b.win.__reloads.count).toBe(1);
+    expect(b.sock().sent.some((m) => m.type === 'error' && /frame policy/.test(m.message))).toBe(true);
+  });
+
+  it('serves the CSP origins to the page and drops anything that is not a plain origin', () => {
+    const html = renderPlayerPage(['https://vdo.ninja', 'http://192.168.1.22:8900', '"><script>x</script>']);
+    expect(html).toContain('<meta name="pconair-frame-origins" content="https://vdo.ninja http://192.168.1.22:8900" />');
+    expect(html).not.toContain('<script>x</script>');
+  });
+});
+
+describe('webrtc links (spec 25 section 3.12)', () => {
+  const VDO = 'https://vdo.ninja/?view=cam1&cleanoutput&noaudio';
+  const link = (b: Booted, over: Record<string, unknown> = {}) =>
+    b.sock().host({ type: 'assign', index: 0, kind: 'webrtc-link', url: VDO, allowedOrigins: ['https://vdo.ninja'], ...over });
+  const loaded = (frame: HTMLIFrameElement) => frame.dispatchEvent(new (frame.ownerDocument.defaultView as any).Event('load'));
+
+  it('frames the link with allow=autoplay only, swaps on load, and sends ready', async () => {
+    const b = await bootPaired();
+    link(b);
+    expect(b.frames()).toHaveLength(1);
+    const f = b.frames()[0];
+    expect(f.getAttribute('src')).toBe(VDO);
+    expect(f.getAttribute('allow')).toBe('autoplay');
+    expect(b.visible()).toBeUndefined();
+    loaded(f);
+    expect(b.visible()).toBe(f);
+    expect(view(b)).toBe('content');
+    expect(b.sock().sent.find((m) => m.type === 'ready')).toEqual({ type: 'ready', index: 0, url: VDO });
+    expect(b.sock().sent.some((m) => m.type === 'error')).toBe(false);
+  });
+
+  it('does not swap on a pconair:ready message from the link frame', async () => {
+    const b = await bootPaired();
+    link(b);
+    ready(b, b.frames()[0]);
+    expect(b.visible()).toBeUndefined();
+  });
+
+  it('keeps the old frame until the new link has loaded', async () => {
+    const b = await bootPaired();
+    b.sock().host({ type: 'assign', index: 0, url: '/render/l3' });
+    const first = b.frames()[0]; ready(b, first);
+    link(b);
+    expect(b.visible()).toBe(first);
+    const second = b.frames()[1];
+    loaded(second);
+    expect(b.visible()).toBe(second);
+    expect(b.frames()).toEqual([second]);
+  });
+
+  it('falls back to the timeout: reports an error and shows the frame anyway', async () => {
+    const b = await bootPaired();
+    link(b);
+    b.clock.advance(8001);
+    expect(b.visible()).toBe(b.frames()[0]);
+    expect(b.sock().sent.find((m) => m.type === 'error').message).toMatch(/did not finish loading/);
+  });
+
+  it('ignores a late load from a frame that was replaced', async () => {
+    const b = await bootPaired();
+    link(b);
+    const stale = b.frames()[0];
+    link(b, { url: 'https://vdo.ninja/?view=cam2' });
+    expect(b.frames()).toHaveLength(1);
+    loaded(stale);
+    expect(b.visible()).toBeUndefined();
+  });
+
+  it('refuses an origin that is not in the host-sent allowlist, and keeps what was showing', async () => {
+    const b = await bootPaired();
+    b.sock().host({ type: 'assign', index: 0, url: '/render/l3' });
+    ready(b, b.frames()[0]);
+    link(b, { url: 'https://evil.example/?view=x' });
+    expect(b.frames()).toHaveLength(1);
+    expect(b.visible()).toBe(b.frames()[0]);
+    expect(b.sock().sent.find((m) => m.type === 'error').message).toMatch(/not on the allowlist/);
+  });
+
+  it.each([
+    ['no allowlist sent', { allowedOrigins: undefined }],
+    ['empty allowlist', { allowedOrigins: [] }],
+    ['different port', { url: 'https://vdo.ninja:8443/?view=x' }],
+    ['credentials', { url: 'https://u:p@vdo.ninja/?view=x' }],
+    ['javascript url', { url: 'javascript:alert(1)', allowedOrigins: ['https://vdo.ninja'] }],
+    ['relative path', { url: '/render/l3' }],
+    ['plain http on a public host', { url: 'http://vdo.ninja/?view=x', allowedOrigins: ['http://vdo.ninja'] }],
+  ])('rejects: %s', async (_name, over) => {
+    const b = await bootPaired();
+    link(b, over as Record<string, unknown>);
+    expect(b.frames()).toHaveLength(0);
+    expect(b.sock().sent.find((m) => m.type === 'error').message).toMatch(/rejected webrtc link/);
+  });
+
+  it('agrees with the host-side check (src/shared/webrtc-sources.ts) on every case', async () => {
+    const allowed = ['https://vdo.ninja', 'http://192.168.1.22:8900', 'http://100.64.1.2:8900', 'http://localhost:8900', 'http://evil.example'];
+    const urls = [
+      'https://vdo.ninja/?view=a', 'https://vdo.ninja:8443/?view=a', 'http://vdo.ninja/?view=a', 'http://192.168.1.22:8900/x',
+      'http://192.168.1.22:8901/x', 'http://100.64.1.2:8900/', 'http://localhost:8900/', 'http://evil.example/', 'https://u:p@vdo.ninja/',
+      'ftp://vdo.ninja/', 'javascript:alert(1)', '//vdo.ninja/x', 'vdo.ninja', 'https://VDO.NINJA/?view=a', 'http://172.32.0.1:8900/',
+    ];
+    for (const u of urls) {
+      const b = await bootPaired();
+      link(b, { url: u, allowedOrigins: allowed });
+      expect(b.frames().length === 1, u).toBe(checkWebrtcUrl(u, allowed).ok);
+    }
+  });
+
+  it('accepts plain http for a private self-hosted origin', async () => {
+    const b = await bootPaired();
+    link(b, { url: 'http://192.168.1.22:8900/?view=x', allowedOrigins: ['http://192.168.1.22:8900'] });
+    expect(b.frames()[0].getAttribute('src')).toBe('http://192.168.1.22:8900/?view=x');
+  });
+
+  it('reports fps null and a password-free showing for a link, and fps again for a page', async () => {
+    const b = await bootPaired();
+    link(b, { url: 'https://vdo.ninja/?view=cam1&password=hunter2&cleanoutput' });
+    loaded(b.frames()[0]);
+    b.clock.advance(PLAYER_HEARTBEAT_MS * 2, true);
+    const hb = b.sock().sent.filter((m) => m.type === 'heartbeat').pop();
+    expect(hb.outputs[0].fps).toBeNull();
+    expect(hb.outputs[0].showing).toBe('https://vdo.ninja/?view=cam1&cleanoutput');
+    expect(JSON.stringify(b.sock().sent)).not.toContain('hunter2');
+    b.sock().host({ type: 'assign', index: 0, url: '/render/l3' });
+    ready(b, b.frames()[1]);
+    b.clock.advance(PLAYER_HEARTBEAT_MS * 2, true);
+    expect(b.sock().sent.filter((m) => m.type === 'heartbeat').pop().outputs[0].fps).toBeGreaterThan(55);
+  });
+
+  it('re-sending the same assignment re-announces ready without reloading', async () => {
+    const b = await bootPaired();
+    link(b);
+    loaded(b.frames()[0]);
+    link(b);
+    expect(b.frames()).toHaveLength(1);
+    expect(b.sock().sent.filter((m) => m.type === 'ready')).toHaveLength(2);
+  });
+
+  it('goes idle on a null assignment', async () => {
+    const b = await bootPaired();
+    link(b);
+    loaded(b.frames()[0]);
+    b.sock().host({ type: 'assign', index: 0, url: null });
+    expect(view(b)).toBe('idle');
   });
 });
 

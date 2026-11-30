@@ -309,3 +309,61 @@ describe('acceptance: profile exported from A works on B once the box is paired 
     expect(a.url).toMatch(/^\/render\/l3\?bg=chroma&chroma=%23112233/);
   });
 });
+
+describe('WebRTC sources travel with the profile bundle', () => {
+  it('a source saved on A is present on B after export/import', async () => {
+    const A = await makeServer();
+    const adminA = await login(A.app, 'admin');
+    const created = await request(A.app).post('/api/admin/webrtc-sources').set('Cookie', adminA)
+      .send({ name: 'Remote guest', url: 'https://vdo.ninja/?view=abc123' });
+    expect(created.status).toBe(201);
+    const exp = await request(A.app).post(`/api/profiles/${A.srv.activeProfileId}/export`).set('Cookie', adminA).send({}).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+    const zip = await JSZip.loadAsync(exp.body as Buffer);
+    const exported = JSON.parse(await zip.file('profile.json')!.async('string'));
+    expect(exported.webrtcSources).toEqual([expect.objectContaining({ name: 'Remote guest', url: 'https://vdo.ninja/?view=abc123' })]);
+
+    const B = await makeServer();
+    const adminB = await login(B.app, 'admin');
+    const staged = await request(B.app).post('/api/profiles/import').set('Cookie', adminB).attach('file', exp.body as Buffer, 'bundle.zip');
+    expect(staged.status).toBe(200);
+    const done = await request(B.app).post('/api/profiles/import/confirm').set('Cookie', adminB).send({ bundleId: staged.body.bundleId, action: 'overwrite', switchToProfileAfter: true });
+    expect(done.status).toBe(200);
+    const active = getActiveMarker(B.srv.profilePaths)!.id;
+    expect(loadProfile(B.srv.profilePaths, active)!.webrtcSources).toEqual([
+      expect.objectContaining({ name: 'Remote guest', url: 'https://vdo.ninja/?view=abc123' }),
+    ]);
+  });
+
+  it('rejects a bundle whose sources are malformed', async () => {
+    const S = await makeServer();
+    const admin = await login(S.app, 'admin');
+    const exp = await request(S.app).post(`/api/profiles/${S.srv.activeProfileId}/export`).set('Cookie', admin).send({}).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+    const zip = await JSZip.loadAsync(exp.body as Buffer);
+    const prof = JSON.parse(await zip.file('profile.json')!.async('string'));
+    prof.webrtcSources = [{ id: 'x', name: 'Bad', url: 'javascript:alert(1)' }];
+    zip.file('profile.json', JSON.stringify(prof));
+    const bad = await zip.generateAsync({ type: 'nodebuffer' });
+    const res = await request(S.app).post('/api/profiles/import').set('Cookie', admin).attach('file', bad, 'b.zip');
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('PATCH /api/profiles/:id validates webrtcSources', () => {
+  it('400 for a non-http source, 200 for a valid one', async () => {
+    const S = await makeServer();
+    const admin = await login(S.app, 'admin');
+    const id = getActiveMarker(S.srv.profilePaths)?.id ?? S.srv.activeProfileId;
+    const bad = await request(S.app).patch(`/api/profiles/${id}`).set('Cookie', admin).send({ webrtcSources: [{ id: 'a', name: 'A', url: 'file:///etc/passwd' }] });
+    expect(bad.status).toBe(400);
+    const good = await request(S.app).patch(`/api/profiles/${id}`).set('Cookie', admin).send({ webrtcSources: [{ id: 'a', name: 'A', url: 'https://vdo.ninja/?view=x' }] });
+    expect(good.status).toBe(200);
+  });
+});

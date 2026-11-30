@@ -169,4 +169,50 @@ describe('players end to end', () => {
       ws!.terminate();
     }
   });
+
+  it('assigns a saved WebRTC source: admin saves it, the operator claims it, the player gets a webrtc-link assign', async () => {
+    const { token } = srv.players.registry.pair({ id: 'wall', name: 'Wall', tier: 'browser' });
+    srv.players.hub.syncPaired();
+    const admin = await login(app, 'admin');
+    const op = await login(app, 'operator');
+
+    // The admin allows a self-hosted VDO.Ninja on the LAN and saves a view link on it.
+    const allow = await request(app).patch('/api/app-settings').set('Cookie', admin)
+      .send({ webrtcAllowedOrigins: ['https://vdo.ninja', 'http://192.168.1.22:8900'] });
+    expect(allow.status).toBe(200);
+    const bad = await request(app).post('/api/admin/webrtc-sources').set('Cookie', admin).send({ name: 'Evil', url: 'https://evil.example/?view=x' });
+    expect(bad.status).toBe(400);
+    const saved = await request(app).post('/api/admin/webrtc-sources').set('Cookie', admin)
+      .send({ name: 'Cam 1', url: 'http://192.168.1.22:8900/?view=cam1&room=show' });
+    expect(saved.status).toBe(201);
+    const id: string = saved.body.id;
+
+    const ws = await open(port, 'player=1', [PLAYER_WS_PROTOCOL, `tok.${token}`]);
+    expect(ws).not.toBeNull();
+    sockets.push(ws!);
+    const box = inbox(ws!);
+    ws!.send(JSON.stringify(HELLO));
+
+    const claim = await request(app).post(`/api/webrtc-sources/${id}/output`).set('Cookie', op).send({ output: 'player:wall:0' });
+    expect(claim.status).toBe(200);
+    const a = await box.next((m) => m.type === 'assign' && m.kind === 'webrtc-link');
+    expect(a).toEqual({
+      type: 'assign', index: 0, kind: 'webrtc-link',
+      url: 'http://192.168.1.22:8900/?view=cam1&room=show&cleanoutput&noaudio',
+      allowedOrigins: ['https://vdo.ninja', 'http://192.168.1.22:8900'],
+    });
+
+    // Narrowing the allowlist idles the output; the source stays saved but unusable.
+    await request(app).patch('/api/app-settings').set('Cookie', admin).send({ webrtcAllowedOrigins: ['https://vdo.ninja'] });
+    expect(await box.next((m) => m.type === 'assign')).toEqual({ type: 'assign', index: 0, url: null });
+    const list = await request(app).get('/api/webrtc-sources').set('Cookie', op);
+    expect(list.body.sources[0].allowed).toBe(false);
+
+    // Restoring it brings the source back; claiming content over it displaces it.
+    await request(app).patch('/api/app-settings').set('Cookie', admin).send({ webrtcAllowedOrigins: ['http://192.168.1.22:8900'] });
+    await box.next((m) => m.type === 'assign' && m.kind === 'webrtc-link');
+    await request(app).post('/api/prompter/output').set('Cookie', op).send({ output: 'player:wall:0' });
+    expect(await box.next((m) => m.type === 'assign' && m.url === '/prompter')).toMatchObject({ kind: 'page' });
+    expect(store.getState().sourceOutputs).toEqual({});
+  });
 });

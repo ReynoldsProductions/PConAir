@@ -1,6 +1,7 @@
 import type { AppState } from '../shared/types';
 import { makePrompterState, makePrompterReadingState, makeCameraState } from '../shared/types';
-import { makePlayersState } from '../shared/players';
+import { makeHostStreamsState, makePlayersState } from '../shared/players';
+import { DEFAULT_WEBRTC_ALLOWED_ORIGINS } from '../shared/webrtc-sources';
 
 const INITIAL_STATE: AppState = {
   currentMode: 'idle',
@@ -52,6 +53,9 @@ const INITIAL_STATE: AppState = {
     url: { bg: 'opaque', chromaColor: '#00b140', claimedOutput: null },
   },
   packageOutputs: {},
+  sourceOutputs: {},
+  webrtcSources: [],
+  webrtcAllowedOrigins: [...DEFAULT_WEBRTC_ALLOWED_ORIGINS],
   stageTimer: {
     overlayEnabled: false,
     overlayPosition: 'bottom-left',
@@ -62,6 +66,7 @@ const INITIAL_STATE: AppState = {
   prompter: makePrompterState(),
   prompterReading: makePrompterReadingState(),
   players: makePlayersState(),
+  hostStreams: makeHostStreamsState(),
   graphics: {
     scoreboard: null,
     lowerThirds: { left: null, right: null },

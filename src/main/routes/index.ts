@@ -14,6 +14,8 @@ import { createTunnelRouter } from './tunnel';
 import { createStageTimerRouter, type StageTimerRouterDeps } from './stagetimer';
 import { createRenderRouter } from './render';
 import { createPlayerShellRouter } from './player-shell';
+import { createWebrtcSourcesRouter } from './webrtc-sources';
+import type { WebrtcSourcesStore } from '../webrtc-sources';
 import { createPackagesRouter } from './packages';
 import type { PackageHub } from '../packages/state-hub';
 import type { PresenceRegistry } from '../packages/presence';
@@ -164,6 +166,8 @@ export interface RouteServices {
   refreshCameraDevices?: import('./camera').CameraRouterOptions['refreshDevices'];
   /** Spec 25 pairing and player management; omitted = routes not mounted. */
   players?: Omit<PlayersRouterDeps, 'auth' | 'getAdminShowLocked'>;
+  /** Saved WebRTC (VDO.Ninja) sources, spec 25 §3.12. */
+  webrtcSources?: WebrtcSourcesStore;
 }
 
 // Renderer windows (operator, admin, remote) are loaded through this app's
@@ -268,7 +272,8 @@ export function mountRoutes(app: Express, s: RouteServices): void {
   app.use('/api', createGscCompatRouter(s.store));
   app.use(createRenderRouter(s.store, s.auth));
   // Tier 1 network output shell (spec 25): public like the render pages.
-  app.use(createPlayerShellRouter());
+  app.use(createPlayerShellRouter(() => s.store.getState().webrtcAllowedOrigins ?? []));
+  if (s.webrtcSources) app.use(createWebrtcSourcesRouter({ store: s.store, auth: s.auth, sources: s.webrtcSources }));
   if (s.packageHub && s.transportEngine) {
     app.use(
       createPackagesRouter({
