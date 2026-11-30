@@ -1,6 +1,7 @@
 import type { BackgroundType, UrlPreset } from '../../shared/types';
 import type { ScriptDoc } from '../prompter/script-docs';
 import type { OutputClaimsProfile } from './output-claims';
+import type { WebrtcSource } from '../../shared/webrtc-sources';
 
 export type ProfileSchemaVersion = '1.0';
 
@@ -54,6 +55,8 @@ export interface ShowProfile {
   updatedAt: string;
   urlPresets: UrlPreset[];
   scriptDocs: ScriptDoc[];
+  /** Saved WebRTC (VDO.Ninja) view links, spec 25 §3.12. Show content, so they travel with the profile. */
+  webrtcSources: WebrtcSource[];
   backgroundPresets: BackgroundPreset[];
   displayPreference: string | null;
   companionSettings: CompanionSettings;

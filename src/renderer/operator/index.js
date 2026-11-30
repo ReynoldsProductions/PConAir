@@ -99,6 +99,7 @@
   function makePlayersState() {
     return {};
   }
+  var PLAYER_SESSION_TTL_MS = 12 * 60 * 6e4;
 
   // src/renderer/operator/state.ts
   var DEFAULT_STATE = {
@@ -139,6 +140,9 @@
       url: { bg: "opaque", chromaColor: "#00b140", claimedOutput: null }
     },
     packageOutputs: {},
+    sourceOutputs: {},
+    webrtcSources: [],
+    webrtcAllowedOrigins: [],
     stageTimer: {
       overlayEnabled: false,
       overlayPosition: "bottom-left",

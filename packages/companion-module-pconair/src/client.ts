@@ -65,6 +65,8 @@ export interface PcoState {
       outputs: Array<{ index: number; showing: string | null }>
     }
   >
+  /** Saved WebRTC (VDO.Ninja) sources (spec 25 §3.12). Absent from older PConAir builds. */
+  webrtcSources?: Array<{ id: string; name: string }>
   stageTimer: {
     overlayEnabled: boolean
     overlayPosition: string

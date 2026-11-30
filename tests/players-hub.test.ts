@@ -165,7 +165,22 @@ describe('player hub', () => {
     hub.assign('lectern', 0, { kind: 'page', url: '//evil.example/x' });
     expect(ws.of('assign').map((m) => m.url)).toEqual([null, null]);
     hub.assign('lectern', 0, { kind: 'webrtc-link', url: 'https://vdo.ninja/?view=x' });
-    expect(ws.of('assign').at(-1)).toEqual({ type: 'assign', index: 0, url: 'https://vdo.ninja/?view=x', kind: 'webrtc-link' });
+    expect(ws.of('assign').at(-1)).toEqual({
+      type: 'assign', index: 0, url: 'https://vdo.ninja/?view=x', kind: 'webrtc-link', allowedOrigins: ['https://vdo.ninja'],
+    });
+  });
+
+  it('sends the current allowlist with a webrtc-link and refuses a link outside it', () => {
+    const ws = connect();
+    ws.msg(HELLO);
+    ws.sent = [];
+    store.setState({ webrtcAllowedOrigins: ['https://vdo.ninja', 'http://192.168.1.22:8900'] });
+    hub.assign('lectern', 0, { kind: 'webrtc-link', url: 'http://192.168.1.22:8900/?view=x' });
+    expect(ws.of('assign').at(-1)).toMatchObject({
+      kind: 'webrtc-link', url: 'http://192.168.1.22:8900/?view=x', allowedOrigins: ['https://vdo.ninja', 'http://192.168.1.22:8900'],
+    });
+    hub.assign('lectern', 0, { kind: 'webrtc-link', url: 'https://evil.example/?view=x' });
+    expect(ws.of('assign').at(-1)).toEqual({ type: 'assign', index: 0, url: null });
   });
 
   it('acks heartbeats with the server clock', () => {

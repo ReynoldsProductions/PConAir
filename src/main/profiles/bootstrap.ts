@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import type { UrlPreset } from '../../shared/types';
 import type { ScriptDoc } from '../prompter/script-docs';
+import type { WebrtcSource } from '../../shared/webrtc-sources';
 import type { ProfilePaths } from './paths';
 import { validateOutputClaims } from './output-claims';
 import { getProfilePaths, profileFilePath, profileRuntimeStatePath } from './paths';
@@ -60,6 +61,7 @@ export function createDefaultShowProfile(
     updatedAt: now,
     urlPresets,
     scriptDocs,
+    webrtcSources: [],
     backgroundPresets: [],
     displayPreference: null,
     companionSettings: { enabled: false, listenPort: 8080 },
@@ -238,6 +240,8 @@ export function loadProfile(paths: ProfilePaths, id: string): ShowProfile | null
     // `scriptDocs` key. Default to `[]` here rather than in
     // `tryParseShowProfile`, so an old profile still validates.
     scriptDocs: Array.isArray(p.scriptDocs) ? p.scriptDocs : [],
+    // Same hazard: profiles saved before spec 25 phase 2 have no `webrtcSources`.
+    webrtcSources: Array.isArray(p.webrtcSources) ? p.webrtcSources : [],
     appPreferences: {
       ...defaultAppPreferences(),
       ...p.appPreferences,
@@ -432,6 +436,7 @@ export function patchShowProfile(existing: ShowProfile, patch: Partial<ShowProfi
     urlPresets: patch.urlPresets ?? existing.urlPresets,
     scriptDocs: patch.scriptDocs ?? existing.scriptDocs,
     outputClaims: patch.outputClaims ?? existing.outputClaims,
+    webrtcSources: patch.webrtcSources ?? existing.webrtcSources,
     backgroundPresets: patch.backgroundPresets ?? existing.backgroundPresets,
     companionSettings: patch.companionSettings
       ? { ...existing.companionSettings, ...patch.companionSettings }
@@ -454,6 +459,12 @@ export function syncActiveProfileScriptDocs(paths: ProfilePaths, activeId: strin
   const p = loadProfile(paths, activeId);
   if (!p) return;
   writeProfile(paths, { ...p, scriptDocs }, 'automatic');
+}
+
+export function syncActiveProfileWebrtcSources(paths: ProfilePaths, activeId: string, webrtcSources: WebrtcSource[]): void {
+  const p = loadProfile(paths, activeId);
+  if (!p) return;
+  writeProfile(paths, { ...p, webrtcSources }, 'automatic');
 }
 
 export function deleteProfileFiles(paths: ProfilePaths, profileId: string): void {

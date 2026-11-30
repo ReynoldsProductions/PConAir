@@ -425,6 +425,7 @@
 
       <div class="sidebar-label">Content</div>
       <div class="nav-item" data-section="packages">Packages</div>
+      <div class="nav-item" data-section="webrtc">WebRTC Sources</div>
 
       <div class="sidebar-label">Slides</div>
       <div class="nav-item" data-section="slides">Slides / Cache</div>
@@ -587,6 +588,7 @@ function renderSection() {
     case 'l3cues':     renderL3Cues(); break;
     case 'profiles':   renderProfiles(); break;
     case 'packages':   renderPackages(); break;
+    case 'webrtc':     renderWebrtcSources(); break;
     case 'slides':     renderSlides(); break;
     case 'showlock':   renderShowLock(); break;
     case 'monitors':   renderMonitors(); break;
@@ -754,6 +756,68 @@ async function renderPresets() {
     if (!name || !url) { showError('Name and URL are required'); return; }
     await api('POST', '/api/presets', { name, url });
     showSuccess('Preset added'); renderPresets();
+  });
+}
+
+// ── Section: WebRTC Sources (spec 25 §3.12) ───────────────────────────────────
+// Saved VDO.Ninja *view* links and the origin allowlist. Operators assign a
+// source to a player output from the remote's URLs page.
+async function renderWebrtcSources() {
+  content().innerHTML = `<div class="section-title">WebRTC Sources</div><div class="card"><div class="card-title">Loading…</div></div>`;
+  let data, settings;
+  try {
+    data = await api('GET', '/api/webrtc-sources');
+    settings = await api('GET', '/api/app-settings');
+  } catch { return; }
+  const sources = (data && data.sources) || [];
+  const origins = (settings && settings.webrtcAllowedOrigins) || [];
+
+  content().innerHTML = `
+    <div class="section-title">WebRTC Sources</div>
+    <div class="card">
+      <div class="card-title">Allowed origins</div>
+      <p class="field-label">One per line. https only, except http for localhost, private LAN (10.x, 172.16-31.x, 192.168.x) and Tailscale (100.64-127.x) addresses. A self-hosted VDO.Ninja is added here, for example http://192.168.1.22:8900.</p>
+      <div class="field"><textarea id="webrtc-origins" rows="4" style="width:100%;font-family:monospace;">${escHtml(origins.join('\n'))}</textarea></div>
+      <button class="btn btn-primary" id="webrtc-origins-save">Save allowlist</button>
+    </div>
+    <div class="card">
+      <div class="card-title">Sources (${sources.length})</div>
+      <div class="item-list" id="webrtc-list">
+        ${sources.length === 0 ? '<div class="empty-state">No sources yet.</div>' : sources.map(s => `
+          <div class="item-row">
+            <div class="item-name">${escHtml(s.name)}</div>
+            <div class="item-meta">${escHtml(s.url)}${s.allowed ? '' : ' — origin not allowed'}</div>
+            <button class="btn btn-sm btn-danger webrtc-del-btn" data-id="${escHtml(s.id)}">Delete</button>
+          </div>`).join('')}
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">Add source</div>
+      <div class="field"><div class="field-label">Name</div><input type="text" id="new-webrtc-name" placeholder="Stage cam" /></div>
+      <div class="field"><div class="field-label">VDO.Ninja view link</div><input type="url" id="new-webrtc-url" placeholder="https://vdo.ninja/?view=…" /></div>
+      <p class="field-label">cleanoutput and noaudio are added automatically when a player loads the link. Players show video only.</p>
+      <button class="btn btn-primary" id="add-webrtc-btn">Add source</button>
+    </div>
+  `;
+
+  document.getElementById('webrtc-origins-save').addEventListener('click', async () => {
+    const list = document.getElementById('webrtc-origins').value.split('\n').map(x => x.trim()).filter(Boolean);
+    try { await api('PATCH', '/api/app-settings', { webrtcAllowedOrigins: list }); } catch { return; }
+    showSuccess('Allowlist saved'); renderWebrtcSources();
+  });
+  document.querySelectorAll('.webrtc-del-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Delete this source? Any output showing it goes idle.')) return;
+      try { await api('DELETE', `/api/admin/webrtc-sources/${btn.dataset.id}`); } catch { return; }
+      showSuccess('Source deleted'); renderWebrtcSources();
+    });
+  });
+  document.getElementById('add-webrtc-btn').addEventListener('click', async () => {
+    const name = document.getElementById('new-webrtc-name').value.trim();
+    const url = document.getElementById('new-webrtc-url').value.trim();
+    if (!name || !url) { showError('Name and link are required'); return; }
+    try { await api('POST', '/api/admin/webrtc-sources', { name, url }); } catch { return; }
+    showSuccess('Source added'); renderWebrtcSources();
   });
 }
 

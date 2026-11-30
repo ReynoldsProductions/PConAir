@@ -37,6 +37,7 @@ import type { StateStore } from '../state';
 import type { GetPlayerAssignments, PlayerAssignment, PlayerHub } from './types';
 import type { PlayerRegistry } from './registry';
 import type { OutputTicketStore } from './tickets';
+import { checkWebrtcUrl } from '../../shared/webrtc-sources';
 import { isSameOriginPath, parsePlayerMsg } from './messages';
 
 export const PLAYER_MAX_MESSAGE_BYTES = 8 * 1024;
@@ -226,7 +227,10 @@ export function createPlayerHub(deps: PlayerHubDeps): PlayerHubInternal {
     }
     tickets.invalidateOutput(playerId, index);
     if (a && a.kind === 'webrtc-link' && typeof a.url === 'string') {
-      return { type: 'assign', index, url: a.url, kind: 'webrtc-link' };
+      // Cross-origin: no ticket. The shell re-checks the origin against this list (§3.12).
+      const allowedOrigins = [...(store.getState().webrtcAllowedOrigins ?? [])];
+      if (!checkWebrtcUrl(a.url, allowedOrigins).ok) return { type: 'assign', index, url: null };
+      return { type: 'assign', index, url: a.url, kind: 'webrtc-link', allowedOrigins };
     }
     if (a && a.kind === 'stream' && typeof a.streamId === 'string') {
       return { type: 'assign', index, url: a.url ?? null, kind: 'stream', streamId: a.streamId };

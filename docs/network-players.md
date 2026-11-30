@@ -88,3 +88,32 @@ A 30-minute, 24-player run with `--churn`, against a host on the LAN, ends with 
 - churn bursts show about one `connectionStatus` patch per burst, not one per dropped player.
 
 `tests/sim-players.test.ts` runs the same core for 6 players over 5 s against `createFullServer` on every test run.
+
+## WebRTC sources
+
+Spec 25 section 3.12, item 1. An admin saves VDO.Ninja *view* links as named sources, and operators show one on a player output. VDO.Ninja carries the video peer to peer, so PConAir adds no media code: the player just frames the link.
+
+**Allowed origins.** An admin setting, `webrtcAllowedOrigins` in the app settings (`GET` and `PATCH /api/app-settings`, or Admin, WebRTC Sources). The default is `["https://vdo.ninja"]`. Add a self-hosted instance to it, for example `http://192.168.1.22:8900`; no address is built in. Rules:
+
+- Entries are origins (scheme, host, port). `https:` is required, except `http:` for localhost, RFC 1918 (10/8, 172.16/12, 192.168/16) and Tailscale (100.64/10) addresses, because a self-hosted instance on the LAN may be plain http. Names such as `*.local` or MagicDNS hosts are not recognized as private; use the IP.
+- A source URL whose origin isn't listed is refused when it's saved (`400 WEBRTC_ORIGIN_NOT_ALLOWED`) and when it's assigned. A saved source whose origin is later removed from the list stays in the list, marked not allowed, and shows nothing until the origin comes back.
+- The host sends the current list with every `webrtc-link` assign, and the shell checks it again. The `/player/` CSP `frame-src` is built per request from the list.
+
+**Saved sources** live in the active show profile (`webrtcSources`, next to URL presets and prompter scripts), so they travel with an exported profile. Each is `{ id, name, url }`.
+
+| Endpoint | Auth | |
+|---|---|---|
+| `GET /api/webrtc-sources` | operator | `{ sources: [{ id, name, url, allowed }], allowedOrigins }` |
+| `POST /api/admin/webrtc-sources` | admin | `{ id?, name, url }`: creates (201) or, with an `id`, updates (200) |
+| `DELETE /api/admin/webrtc-sources/:id` | admin | also releases the source's output |
+| `POST /api/webrtc-sources/:id/output` | operator | `{ output: "player:<id>:<n>" \| null }` |
+
+**Assigning.** A source claims an output like any other content: one output shows one thing, so claiming `player:lectern:0` for a source replaces whatever that output showed, and the reverse. The player receives `assign { kind: 'webrtc-link', url, allowedOrigins }` (no ticket). The `url` is the saved link plus `cleanoutput` and `noaudio` where absent (VDO.Ninja's own view parameters, also accepted as `clean` and `na`). Video only: players have no audio (spec section 8).
+
+**Local display outputs are not supported.** The host has no local output window for content types today (a display id in `claimedOutput` is advisory), so sources can be sent to player outputs only; a display id is refused with a 400.
+
+**Companion.** The action *Send WebRTC Source to Player Output* has a source dropdown and an output dropdown (`Unassigned` releases). It dispatches `webrtc_source_to_output { source, output }`, where `source` is an id or a name.
+
+**Fidelity.** A cross-origin frame can't be measured from the shell, and the shell doesn't inject anything into it. The output's `fps` is `null` while a WebRTC source shows, and the resolution and frame rate are whatever the sender sends. Measure them in `chrome://webrtc-internals` on the player.
+
+**Contract changes (additive).** `assign` gains an optional `allowedOrigins: string[]` (only for `kind: 'webrtc-link'`); `AppState` gains `webrtcSources`, `sourceOutputs` and `webrtcAllowedOrigins`; `ErrorCode` gains `WEBRTC_ORIGIN_NOT_ALLOWED`; a show profile gains `webrtcSources` (older profiles load with `[]`).

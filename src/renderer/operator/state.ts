@@ -41,6 +41,9 @@ const DEFAULT_STATE: AppState = {
     url: { bg: 'opaque', chromaColor: '#00b140', claimedOutput: null },
   },
   packageOutputs: {},
+  sourceOutputs: {},
+  webrtcSources: [],
+  webrtcAllowedOrigins: [],
   stageTimer: {
     overlayEnabled: false,
     overlayPosition: 'bottom-left',

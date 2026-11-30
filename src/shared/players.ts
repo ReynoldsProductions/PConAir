@@ -114,7 +114,8 @@ export type PlayerMsg =
 
 /**
  * What an output shows. `page` is a same-origin PConAir render URL (phase 1).
- * `webrtc-link` and `stream` are phase 2 (§3.12); a phase 1 shell treats them as idle.
+ * `webrtc-link` is a cross-origin VDO.Ninja view link (§3.12 item 1); `stream` is a host stream.
+ * A phase 1 shell treats both as idle.
  */
 export type AssignKind = 'page' | 'webrtc-link' | 'stream';
 
@@ -129,6 +130,11 @@ export type HostMsg =
       ticket?: string;
       /** kind 'stream' only. */
       streamId?: string;
+      /**
+       * kind 'webrtc-link' only: origins the shell may frame (the admin allowlist). The shell
+       * refuses a url whose origin isn't listed, whatever the host sent. Additive in phase 2.
+       */
+      allowedOrigins?: string[];
     }
   | { type: 'heartbeat_ack'; seq: number; serverNow: number }
   /** Flash name + output index full-screen, for "which box is this?". */

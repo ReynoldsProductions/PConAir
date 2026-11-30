@@ -42,8 +42,19 @@ chromium --kiosk --autoplay-policy=no-user-gesture-required \
 
 ## Behaviour notes
 
-- The shell only ever frames same-origin PConAir pages (render pages, package renders, the prompter display). Third-party URLs are never framed.
+- The shell frames same-origin PConAir pages (render pages, package renders, the prompter display), plus WebRTC sources from an allowlisted origin (see below). Any other URL is refused.
 - On reassignment the new page loads in a hidden frame and is swapped in when it posts `pconair:ready` (about 8 s timeout, then it swaps anyway and reports an error), so a reassignment never flashes blank.
 - Assignments are not cached on the player. After a reconnect the host replays them. Reconnect backoff is capped at 5 s.
 - Pages in the frame open their own render socket with an output ticket (`?ticket=`), so the host IP allowlist does not need widening for players.
-- Stream and WebRTC assignments (phase 2) are not supported yet: the shell goes idle and reports an error.
+- Host stream assignments (`kind: 'stream'`) are not supported by this shell yet: it goes idle and reports an error.
+
+## WebRTC sources
+
+A player can show a VDO.Ninja *view* link that an admin saved under Admin, WebRTC Sources (spec 25 section 3.12). There is nothing to set up on the box.
+
+- The shell loads the link in its frame with `allow="autoplay"` only, so the page gets no camera or microphone permission. PConAir adds `cleanoutput` and `noaudio` to the link if they're missing, so the player shows video only.
+- The host sends the list of allowed origins with each WebRTC assignment, and the shell refuses a link whose origin isn't on it, even if the host sent it. Plain `http` is accepted only for localhost, private LAN and Tailscale addresses. A refusal goes to the host as an `error` and the output keeps what it was showing.
+- The page is cross-origin, so it can't post `pconair:ready`. The shell swaps it in when the frame's `load` event fires (same 8 s fallback as for pages, then it swaps anyway and reports an error). The reassignment still never flashes blank.
+- The `/player/` page's `Content-Security-Policy` lists the allowed origins in `frame-src`. The host builds it on every request, so after an admin changes the allowlist, reload the kiosk (or wait for its next reload) before a newly allowed origin will frame.
+- **Fidelity:** the shell can't measure a cross-origin frame, so the output reports `fps: null` while a WebRTC source is showing. The resolution and frame rate are whatever the sender sends. `showing` is the link with any `password`, `pw` or `pass` parameter removed.
+- A box that has to reach VDO.Ninja needs to be able to reach it: `https://vdo.ninja` needs internet access, a self-hosted instance only the LAN (or Tailscale).
