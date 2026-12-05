@@ -1,7 +1,7 @@
 # Spec 25 — Network Outputs (PConAir Players)
 
-**Status:** Draft, open questions answered (§9), not scheduled · **Date:** 2026-11-28 · **Depends on:** specs 06, 08, 15, 16 (all merged) · **Branch:** `spec/25-network-outputs`
-**Not part of the orchestrator roadmap.** This spec does not change the hold on spec 24 recorded in `.agent/state.json`, and no firing should treat it as dispatchable work until Tom schedules it.
+**Status:** Phases 0–1 merged (#88, 2026-11-29); phase 2 in PR #94; hardware tests pending (see §10) · **Date:** 2026-11-28, status updated 2026-12-05 · **Depends on:** specs 06, 08, 15, 16 (all merged)
+**Not part of the orchestrator roadmap.** This spec does not change the hold on spec 24 recorded in `.agent/state.json`, and no firing should treat it as dispatchable work. Tom runs it directly in chat; resume from §10.
 
 ---
 
@@ -320,3 +320,31 @@ The existing third-party prompter forward (`src/main/prompter/forward.ts`, `POST
    - It shows exactly one, the **active** host. Switching is **manual by default**: the operator presses "Make active" on the backup host (or a Companion button), and the backup tells its players to follow it. This mirrors the existing A/B slide-window swap, which is also an operator decision.
    - An optional automatic mode switches only after the active host has missed heartbeats for N seconds *and* the other host is healthy. It's off by default, because two hosts that can't see each other could both decide they're active (split brain).
    - Assignments come from each host's own show profile, so both hosts need the same profile loaded. Keeping them in sync is part of that spec.
+
+## 10. Implementation status (updated 2026-12-05)
+
+Pick up from here. The hardware test plan is `docs/plans/2026-12-05-spec25-hardware-test-plan.md`; nothing below has been checked on real hardware yet.
+
+| Phase | State | Where |
+|---|---|---|
+| 0: Prerequisites | **Merged** (#88). Thumbnails out of state, WS-count debounce, `scripts/sim-players.ts`. In-process sim: 24 players for 3 min, assign p95 19 ms, patch p95 23 ms, no heap growth. | Gate H9 (30 min against the Mac) not run |
+| 1: Tier 1 players | **Merged** (#88). `/player/` shell, pairing, device tokens, player session cookie, `?player=1` hub with heartbeat and RTT, output tickets, `player:<id>:<n>` claims for every content type, Health rows, Companion `player_<id>_status`/`_showing`, profile claims by `playerId` (no tokens). | Gate H1–H8 not run |
+| 2: Streamed video | **PR #94, open.** 2a: saved VDO.Ninja sources with an origin allowlist, per-request `frame-src` CSP. 2b: host streams of Slides/URL windows to players, signalling over the player socket. | Gate H10–H15 not run; §3.12 table still estimates |
+| 3: Matte and key/fill | `bg=matte` **merged** (#88). Admin fill/key pairing UI not started. | H9b checks the matte |
+| 4–6, main/backup | Not started. | |
+
+**Where the code lives:** `src/shared/players.ts` (contract, message types, defaults), `src/main/players/` (hub, registry, pairing, tokens, tickets, claims, assignments, streams, capture window), `src/main/player-shell/` (the `/player/` page and the hidden publisher page), `src/main/routes/{players,player-shell,webrtc-sources}.ts`. Operator/admin docs: `docs/network-players.md`, `docs/player-kiosk.md`.
+
+**Where the build differs from §3 (decided during implementation):**
+
+- **Capture is tab capture, not `desktopCapturer`.** A hidden publisher window captures each Slides/URL window with `webContents.getMediaSourceId()` + `chromeMediaSource: 'tab'`. It needs no macOS Screen Recording permission and works on hidden and offscreen windows, so phase 5 can reuse it as is.
+- **Direct peers cap at 4** (`playerStreams.maxDirectPeers`, default 4), not about 3. Outputs past the cap show the snapshot and Health says so. **mediasoup is not built**; with today's rule that one content type is claimed by one output, at most 2 streams (Slides, URL) run at once, so the relay isn't needed yet.
+- Stream ids are `slides-a`, `slides-b`, `url-a`, `url-b`; a claim follows the active A/B instance.
+- Defaults: 6000 kbps per peer, 30 fps, no ICE servers (host candidates only; add coturn for open-internet players).
+
+**§7 acceptance items not built yet:**
+
+- The per-output **"black after N s"** option. Hold-last-frame (the default) is built; the option isn't.
+- The **fidelity warning** for slides/URL on a tier 1 player (§3.8). Partly overtaken by phase 2: those outputs now stream, and fall back to the snapshot only when streaming is off, capped or unavailable. Decide whether the warning is still wanted for the fallback case.
+
+**Follow-ups noted, not scheduled:** debounce `players` patches; a WebSocket `maxPayload`; an output picker for the L3 slot; local host displays for WebRTC links; Admin UI for `playerStreams` (today it's `PATCH /api/app-settings`); the old ngrok `tunnelSettings.token` still goes into profile exports.
