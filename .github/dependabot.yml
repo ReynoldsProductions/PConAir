@@ -19,6 +19,11 @@ updates:
         exclude-patterns:
           - electron
           - "@electron-forge/*"
+    # TypeScript 7 (the native port) ships no JS compiler API, and ts-loader in
+    # the Forge webpack build needs one. Stay on 6.x until ts-loader/Forge support 7.
+    ignore:
+      - dependency-name: typescript
+        versions: [">=7"]
     labels:
       - dependencies
 
