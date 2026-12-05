@@ -1,4 +1,4 @@
-import { createHash, type BinaryLike } from 'crypto';
+import { createHash } from 'crypto';
 
 /** Sniff image MIME from magic bytes (v1 image types only). */
 export function sniffImageMime(buf: Buffer): string | null {
@@ -30,7 +30,7 @@ export function pngHasTransparency(buf: Buffer): boolean | undefined {
   return colorType === 4 || colorType === 6;
 }
 
-export function hashBuffer(buf: BinaryLike): string {
+export function hashBuffer(buf: string | NodeJS.ArrayBufferView): string {
   return createHash('sha256').update(buf).digest('hex');
 }
 

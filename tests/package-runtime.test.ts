@@ -219,20 +219,27 @@ describe('control -> server -> render round trip (spec 14 A4)', () => {
     ['ffg', 'champion', 'render-champion.html'],
   ])('%s: a patch reaches a subscribed render socket', async (pkg, renderId) => {
     const { port, srv, close } = await bundledServer();
+    let ws: WebSocket | null = null;
     try {
-      const ws = new WebSocket(`ws://localhost:${port}/ws?render=1&renderId=${renderId}`);
+      ws = new WebSocket(`ws://localhost:${port}/ws?render=1&renderId=${renderId}`);
+      const sock = ws;
       const frames: Array<Record<string, unknown>> = [];
       await new Promise<void>((resolve, reject) => {
-        ws.on('open', () => {
-          ws.send(JSON.stringify({ type: 'subscribe', namespace: `package:${pkg}` }));
+        sock.on('open', () => {
+          sock.send(JSON.stringify({ type: 'subscribe', namespace: `package:${pkg}` }));
           resolve();
         });
-        ws.on('error', reject);
+        sock.on('error', reject);
       });
-      ws.on('message', (d) => frames.push(JSON.parse(d.toString())));
+      sock.on('message', (d) => frames.push(JSON.parse(d.toString())));
+      // Poll rather than sleep a fixed time: under full-suite load a patch can take longer than 150 ms.
+      const waitFor = async (pred: () => boolean, ms = 5000) => {
+        const end = Date.now() + ms;
+        while (!pred() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+      };
 
       // first frame is the subscribe snapshot
-      await new Promise((r) => setTimeout(r, 120));
+      await waitFor(() => frames.length > 0);
       expect(frames.length, 'no snapshot on subscribe').toBeGreaterThan(0);
 
       const before = frames.length;
@@ -246,14 +253,16 @@ describe('control -> server -> render round trip (spec 14 A4)', () => {
         .send({ [key]: 'spec14-probe' });
       expect(res.status).toBe(200);
 
-      await new Promise((r) => setTimeout(r, 150));
+      const sawProbe = () => frames.slice(before).some((f) => (f as { state?: Record<string, unknown> }).state?.[key] === 'spec14-probe');
+      await waitFor(sawProbe);
       expect(frames.length, 'render socket never saw the patch').toBeGreaterThan(before);
       const latest = frames[frames.length - 1] as { namespace: string; state: Record<string, unknown> };
       expect(latest.namespace).toBe(`package:${pkg}`);
       expect(latest.state[key]).toBe('spec14-probe');
 
-      ws.close();
     } finally {
+      // terminate, not close: a failed assertion must not leave a socket that keeps the server from closing
+      ws?.terminate();
       await close();
     }
   });
