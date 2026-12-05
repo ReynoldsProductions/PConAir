@@ -1,7 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import type { CameraOutputMode } from '../shared/types';
+import { DEFAULT_WEBRTC_ALLOWED_ORIGINS, parseWebrtcOrigins } from '../shared/webrtc-sources';
 import { parsePairedPlayerRecords, type PairedPlayerRecord } from './players/registry';
+import { parsePlayerStreamSettings } from './players/rtc-messages';
+import { DEFAULT_PLAYER_STREAM_SETTINGS, type PlayerStreamSettings } from '../shared/players';
 
 /**
  * App-level settings that must be known before the Express server starts
@@ -69,6 +72,18 @@ export interface AppSettings {
   players: PairedPlayerRecord[];
   /** Spec 25 §3.11: accept `?player=1` and ticketed render sockets through the Cloudflare tunnel. Default off. */
   allowPlayersViaTunnel: boolean;
+  /**
+   * Spec 25 §3.12: origins a WebRTC source (VDO.Ninja view link) may point at. https only, except
+   * http for localhost, RFC 1918 and Tailscale addresses. Add a self-hosted instance here, e.g.
+   * `http://192.168.1.22:8900`.
+   */
+  webrtcAllowedOrigins: string[];
+  /**
+   * Spec 25 §3.12: host streams of Slides and URLs to players (on by default,
+   * 6 Mbps, 30 fps, 4 direct peers, no ICE servers = host candidates only).
+   * `iceServers` may hold TURN credentials, so it never goes into AppState.
+   */
+  playerStreams: PlayerStreamSettings;
 }
 
 export interface DirectorOffice {
@@ -113,7 +128,16 @@ export const DEFAULT_APP_SETTINGS: AppSettings = Object.freeze({
   cameraNdiSourceName: '',
   players: [],
   allowPlayersViaTunnel: false,
+  webrtcAllowedOrigins: [...DEFAULT_WEBRTC_ALLOWED_ORIGINS],
+  playerStreams: DEFAULT_PLAYER_STREAM_SETTINGS,
 });
+
+/** A stored list that fails validation falls back rather than opening the allowlist. */
+function loadWebrtcOrigins(raw: unknown, fallback: string[] = [...DEFAULT_WEBRTC_ALLOWED_ORIGINS]): string[] {
+  if (raw === undefined) return fallback;
+  const r = parseWebrtcOrigins(raw);
+  return r.ok ? r.origins : fallback;
+}
 
 export function appSettingsPath(userDataDir: string): string {
   return path.join(userDataDir, 'app-settings.json');
@@ -231,6 +255,8 @@ export function loadAppSettings(filePath: string): AppSettings {
       typeof obj.cameraNdiSourceName === 'string' ? obj.cameraNdiSourceName : DEFAULT_APP_SETTINGS.cameraNdiSourceName,
     players: parsePairedPlayerRecords(obj.players),
     allowPlayersViaTunnel: obj.allowPlayersViaTunnel === true,
+    webrtcAllowedOrigins: loadWebrtcOrigins(obj.webrtcAllowedOrigins),
+    playerStreams: parsePlayerStreamSettings(obj.playerStreams),
   };
 }
 
@@ -261,6 +287,10 @@ export function saveAppSettings(filePath: string, patch: AppSettingsPatch): AppS
     players: Array.isArray(patch.players) ? parsePairedPlayerRecords(patch.players) : current.players,
     allowPlayersViaTunnel:
       typeof patch.allowPlayersViaTunnel === 'boolean' ? patch.allowPlayersViaTunnel : current.allowPlayersViaTunnel,
+    webrtcAllowedOrigins: patch.webrtcAllowedOrigins !== undefined ? loadWebrtcOrigins(patch.webrtcAllowedOrigins, current.webrtcAllowedOrigins) : current.webrtcAllowedOrigins,
+    // A partial patch merges into the current settings, clamped and validated.
+    playerStreams:
+      patch.playerStreams !== undefined ? parsePlayerStreamSettings(patch.playerStreams, current.playerStreams) : current.playerStreams,
   };
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp`;

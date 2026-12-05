@@ -8,7 +8,8 @@ import { parsePlayerOutputId } from '../../shared/players';
 export type ClaimTarget =
   | { kind: 'render'; type: RenderContentType }
   | { kind: 'prompter' }
-  | { kind: 'package'; packageId: string; renderId: string };
+  | { kind: 'package'; packageId: string; renderId: string }
+  | { kind: 'source'; sourceId: string };
 
 export interface Claim {
   target: ClaimTarget;
@@ -18,6 +19,7 @@ export interface Claim {
 export function describeTarget(t: ClaimTarget): string {
   if (t.kind === 'render') return t.type;
   if (t.kind === 'prompter') return 'prompter';
+  if (t.kind === 'source') return `source:${t.sourceId}`;
   return `package:${t.packageId}/${t.renderId}`;
 }
 
@@ -39,6 +41,9 @@ export function listClaims(state: AppState): Claim[] {
     for (const [renderId, output] of Object.entries(renders)) {
       if (output) claims.push({ target: { kind: 'package', packageId, renderId }, output });
     }
+  }
+  for (const [sourceId, output] of Object.entries(state.sourceOutputs ?? {})) {
+    if (output) claims.push({ target: { kind: 'source', sourceId }, output });
   }
   return claims;
 }
@@ -77,12 +82,14 @@ export function applyClaim(state: AppState, target: ClaimTarget, output: string 
 
   const renderOutputs = { ...state.renderOutputs };
   let prompter = state.prompter;
+  const sourceOutputs: Record<string, string> = { ...(state.sourceOutputs ?? {}) };
   const packageOutputs: PackageOutputsState = {};
   for (const [pid, renders] of Object.entries(state.packageOutputs ?? {})) packageOutputs[pid] = { ...renders };
 
   const clearOther = (other: ClaimTarget): void => {
     if (other.kind === 'render') renderOutputs[other.type] = { ...renderOutputs[other.type], claimedOutput: null };
     else if (other.kind === 'prompter') prompter = { ...prompter, claimedOutput: null };
+    else if (other.kind === 'source') delete sourceOutputs[other.sourceId];
     else if (packageOutputs[other.packageId]) delete packageOutputs[other.packageId][other.renderId];
   };
 
@@ -102,6 +109,9 @@ export function applyClaim(state: AppState, target: ClaimTarget, output: string 
     renderOutputs[target.type] = { ...renderOutputs[target.type], claimedOutput: output };
   } else if (target.kind === 'prompter') {
     prompter = { ...prompter, claimedOutput: output };
+  } else if (target.kind === 'source') {
+    if (output === null) delete sourceOutputs[target.sourceId];
+    else sourceOutputs[target.sourceId] = output;
   } else if (output === null) {
     if (packageOutputs[target.packageId]) delete packageOutputs[target.packageId][target.renderId];
   } else {
@@ -111,7 +121,7 @@ export function applyClaim(state: AppState, target: ClaimTarget, output: string 
     if (Object.keys(packageOutputs[pid]).length === 0) delete packageOutputs[pid];
   }
 
-  return { patch: { renderOutputs, prompter, packageOutputs }, replaced, conflicts };
+  return { patch: { renderOutputs, prompter, packageOutputs, sourceOutputs }, replaced, conflicts };
 }
 
 export type ClaimOutcome =

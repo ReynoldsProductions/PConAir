@@ -16,7 +16,8 @@ import type { SlidesWindowManager } from './slides/window-manager';
 import type { WsServerMessage } from '../shared/types';
 
 import type { ProfilePaths } from './profiles/paths';
-import { loadProfile } from './profiles/bootstrap';
+import { loadProfile, syncActiveProfileWebrtcSources } from './profiles/bootstrap';
+import { createWebrtcSourcesStore } from './webrtc-sources';
 import { parseCookieHeader } from './cookie-parse';
 import { isClientIpAllowlisted } from './security/ip-allowlist';
 import { createTunnelPinGate } from './security/tunnel-pin';
@@ -35,14 +36,15 @@ import type { DocFetchResult } from './prompter/doc-source';
 import { createReadingTracker, parseReadingMessage } from './prompter/reading';
 import { createMemoryPlayerPersistence, createPlayerRegistry, type PlayerRegistryPersistence } from './players/registry';
 import { createOutputTicketStore } from './players/tickets';
-import { createPlayerHub } from './players/hub';
+import { createPlayerHub, type PlayerHubInternal } from './players/hub';
+import { createStreamCoordinator, isLoopbackAddress } from './players/streams';
 import { createGetPlayerAssignments, watchPlayerAssignments } from './players/assignments';
 import { createPairingService } from './players/pairing';
 import { extractPlayerToken, selectSubprotocol } from './players/tokens';
 import type { GetPlayerAssignments } from './players/types';
 import { createPlayerSessionStore, isPlayerPublicRequest, isPlayerRenderContentRequest } from './players/http-access';
 import { createFailureLimiter } from './auth';
-import { PLAYER_SESSION_COOKIE } from '../shared/players';
+import { DEFAULT_PLAYER_STREAM_SETTINGS, PLAYER_SESSION_COOKIE } from '../shared/players';
 
 export interface ServerDeps {
   store: StateStore;
@@ -155,6 +157,8 @@ export interface ServerDeps {
    * output idle.
    */
   getPlayerAssignments?: GetPlayerAssignments;
+  /** Spec 25 §3.12: per-boot secret for the publisher socket; generated when omitted. */
+  publisherSecret?: string;
 }
 
 /** Requests that came in through the Cloudflare tunnel carry cf-* headers. */
@@ -171,7 +175,7 @@ function displayAddress(req: http.IncomingMessage): string {
   return `${typeof cf === 'string' && cf ? cf : ip} (tunnel)`;
 }
 
-type WsAuthContext = { kind: 'player'; playerId: string } | { kind: 'ticket'; playerId: string };
+type WsAuthContext = { kind: 'player'; playerId: string } | { kind: 'ticket'; playerId: string } | { kind: 'publisher' };
 
 function getRequestClientIp(req: express.Request, trustForwardedFor: boolean): string {
   if (trustForwardedFor) {
@@ -382,16 +386,54 @@ export function createServer(deps: ServerDeps) {
           },
         }
       : createMemoryPlayerPersistence();
+  // ---- Spec 25 §3.12: saved WebRTC sources and their origin allowlist ----
+  // The sources live in the active show profile; the allowlist is an app setting.
+  // Both are mirrored into AppState so assignments derive purely from state.
+  if (getAppSettingsDep) store.setState({ webrtcAllowedOrigins: getAppSettingsDep().webrtcAllowedOrigins });
+  const webrtcSources = createWebrtcSourcesStore({
+    getAllowedOrigins: () => store.getState().webrtcAllowedOrigins,
+    onChange: (list) => {
+      const ids = new Set(list.map((x) => x.id));
+      const current = store.getState().sourceOutputs;
+      // A deleted source releases its output.
+      const sourceOutputs = Object.fromEntries(Object.entries(current).filter(([id]) => ids.has(id)));
+      store.setState({ webrtcSources: list, sourceOutputs });
+      syncActiveProfileWebrtcSources(profilePaths, getActiveProfileId(), list);
+    },
+  });
+  {
+    const saved = loadProfile(profilePaths, getActiveProfileId())?.webrtcSources ?? [];
+    webrtcSources.replaceAll(saved);
+    store.setState({ webrtcSources: webrtcSources.list() });
+  }
+  const saveAppSettingsMirrored: RouteServices['saveAppSettingsPatch'] = saveAppSettingsDep
+    ? (patch) => {
+        const next = saveAppSettingsDep(patch);
+        if (patch.webrtcAllowedOrigins !== undefined) store.setState({ webrtcAllowedOrigins: next.webrtcAllowedOrigins });
+        if (patch.playerStreams !== undefined) streams.applySettings();
+        return next;
+      }
+    : undefined;
   const allowPlayersViaTunnel = (): boolean => getAppSettingsDep?.().allowPlayersViaTunnel === true;
   const playerRegistry = createPlayerRegistry(playerPersistence);
   const outputTickets = createOutputTicketStore();
   /** Render sockets opened with a ticket, per player, so a revoke can close them. */
   const ticketedSockets = new Map<string, Set<WebSocket>>();
   const playerSessions = createPlayerSessionStore({ isPaired: (id) => playerRegistry.has(id) });
+  // Spec 25 §3.12: host streams. The coordinator and the hub reference each
+  // other (stream assignments in, signalling out), so the hub is late-bound.
+  let playerHubRef: PlayerHubInternal | null = null;
+  const streams = createStreamCoordinator({
+    store,
+    getSettings: () => getAppSettingsDep?.().playerStreams ?? DEFAULT_PLAYER_STREAM_SETTINGS,
+    sendToPlayer: (playerId, msg) => playerHubRef?.sendToPlayer(playerId, msg) ?? false,
+    secret: deps.publisherSecret,
+  });
   const playerHub = createPlayerHub({
     store,
     registry: playerRegistry,
     tickets: outputTickets,
+    streams,
     // Replay-on-connect source: every player output's current assignment.
     getAssignments: deps.getPlayerAssignments ?? createGetPlayerAssignments(store),
     onPlayerKicked: (playerId) => {
@@ -400,6 +442,7 @@ export function createServer(deps: ServerDeps) {
       ticketedSockets.delete(playerId);
     },
   });
+  playerHubRef = playerHub;
   // Push assignment changes (claims, bg changes) to connected players.
   // An injected source (tests, tier 2 host modes) manages its own pushes.
   const unwatchPlayerAssignments = deps.getPlayerAssignments
@@ -476,7 +519,8 @@ export function createServer(deps: ServerDeps) {
       }),
     getBackupSettings: deps.getBackupSettings,
     getAppSettings: deps.getAppSettings,
-    saveAppSettingsPatch: deps.saveAppSettingsPatch,
+    saveAppSettingsPatch: saveAppSettingsMirrored,
+    webrtcSources,
     openDirectorWindow: deps.openDirectorWindow,
     saveCameraSettings: deps.saveCameraSettings,
     listCameraDevices: deps.listCameraDevices,
@@ -571,6 +615,23 @@ export function createServer(deps: ServerDeps) {
         // Spec 25 §3.5: network players authenticate with a device token in
         // Sec-WebSocket-Protocol, from any address. Through the tunnel only
         // when the admin allows it. A player socket is never any other role.
+        // Spec 25 §3.12: the host-stream publisher page. This machine only,
+        // never through the tunnel, with the per-boot secret.
+        if (u.searchParams.get('publisher') === '1') {
+          const otherRole = ['player', 'render', 'control', 'companion', 'graphics'].some((k) => u.searchParams.has(k));
+          if (
+            otherRole ||
+            viaTunnelEarly ||
+            !isLoopbackAddress(info.req.socket.remoteAddress) ||
+            !streams.verifyPublisherSecret(info.req.headers['sec-websocket-protocol'])
+          ) {
+            cb(false, 403);
+            return;
+          }
+          wsAuth.set(info.req, { kind: 'publisher' });
+          cb(true);
+          return;
+        }
         if (u.searchParams.get('player') === '1') {
           const otherRole = ['render', 'control', 'companion', 'graphics'].some((k) => u.searchParams.has(k));
           if (otherRole || (viaTunnelEarly && !allowPlayersViaTunnel())) {
@@ -649,7 +710,7 @@ export function createServer(deps: ServerDeps) {
     const data = JSON.stringify(msg);
     wss.clients.forEach((client) => {
       // The player control socket carries no content state (spec 25 §3.5, §3.11).
-      if (client.readyState === WebSocket.OPEN && !playerHub.isPlayerSocket(client)) {
+      if (client.readyState === WebSocket.OPEN && !playerHub.isPlayerSocket(client) && !streams.isPublisherSocket(client)) {
         client.send(data);
       }
     });
@@ -731,6 +792,11 @@ export function createServer(deps: ServerDeps) {
 
     const authCtx = wsAuth.get(req);
     wsAuth.delete(req);
+    if (authCtx?.kind === 'publisher') {
+      streams.attachPublisher(ws);
+      touchWebSocketClientCount();
+      return;
+    }
     if (authCtx?.kind === 'player') {
       playerHub.attach(ws, { playerId: authCtx.playerId, address: displayAddress(req) });
       touchWebSocketClientCount();
@@ -1029,6 +1095,7 @@ export function createServer(deps: ServerDeps) {
     transportEngine?.dispose();
     dataSourcePoller?.dispose();
     playerHub.dispose();
+    streams.dispose();
     return new Promise((resolve, reject) => {
       wss.clients.forEach((client) => client.terminate());
       wss.close(() => {
@@ -1046,5 +1113,7 @@ export function createServer(deps: ServerDeps) {
     transportEngine,
     /** Spec 25 players: hub (wired to assignments.ts above), registry, tickets, pairing, sessions. */
     players: { hub: playerHub, registry: playerRegistry, tickets: outputTickets, pairing, sessions: playerSessions },
+    /** Spec 25 §3.12 host streams: the publisher secret and setCaptureProvider() for the Electron capture window. */
+    streams,
   };
 }

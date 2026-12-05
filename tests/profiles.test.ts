@@ -208,6 +208,8 @@ describe('Profile bootstrap — scriptDocs migration', () => {
     const loaded = loadProfile(paths, id);
     expect(loaded).not.toBeNull();
     expect(loaded!.scriptDocs).toEqual([]);
+    // spec 25 §3.12: same hazard for the saved WebRTC sources
+    expect(loaded!.webrtcSources).toEqual([]);
     expect(loaded!.name).toBe('Legacy Show');
   });
 

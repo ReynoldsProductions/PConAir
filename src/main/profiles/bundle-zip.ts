@@ -1,3 +1,4 @@
+import { validateImportedWebrtcSources } from '../webrtc-sources';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -180,6 +181,11 @@ export async function stageProfileZipImport(
         const claims = validateOutputClaims(profile.outputClaims);
         if (!claims.ok) errors.push(...claims.errors);
         else profile = { ...profile, outputClaims: claims.value };
+      }
+      if (profile) {
+        const sources = validateImportedWebrtcSources((profile as { webrtcSources?: unknown }).webrtcSources);
+        if (!sources.ok) errors.push(...sources.errors);
+        else profile = { ...profile, webrtcSources: sources.value };
       }
     }
 

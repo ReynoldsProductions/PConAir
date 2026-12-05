@@ -21,6 +21,7 @@ import { createElectronDocTransport } from './prompter/doc-transport';
 import { createDocWatcher } from './prompter/doc-watcher';
 import { createSlidesWindowManager } from './slides/window-manager';
 import { createUrlWindowManager } from './url/window-manager';
+import { createStreamCaptureWindow } from './players/stream-capture-window';
 import { createPrompterWindowManager } from './prompter/window-manager';
 import { createL3CueStore } from './l3/cue-store';
 import { createL3ThemeStore } from './l3/theme-store';
@@ -375,6 +376,20 @@ async function main() {
         ? `port ${port} is already in use`
         : String((err as Error).message ?? err);
     console.error(`PConAir server failed to start: ${serverError}`);
+  }
+
+  // Spec 25 §3.12: host streams of Slides and URLs to network players. The
+  // hidden publisher window loads from this server, so it starts after listen.
+  if (!serverError) {
+    const streamCapture = createStreamCaptureWindow({
+      port,
+      secret: server.streams.secret,
+      setCaptureProvider: (p) => server.streams.setCaptureProvider(p),
+      getWindow: (source, instance) =>
+        source === 'slides' ? slidesManager.getInstanceWindow(instance) : urlManager.getInstanceWindow(instance),
+    });
+    streamCapture.initialize();
+    app.on('before-quit', () => streamCapture.destroy());
   }
 
   if (!serverError && appSettings.tunnelEnabled) {
