@@ -27,6 +27,7 @@ import {
 } from '../profiles/bootstrap';
 import { validateOutputClaims } from '../profiles/output-claims';
 import { buildProfileExportZip, confirmProfileImport, stageProfileZipImport, sweepImportStaging } from '../profiles/bundle-zip';
+import { param } from './params';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 512 * 1024 * 1024 } });
 
@@ -109,7 +110,7 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
   // Registered before `/:profileId` — Express matches in declaration order, so
   // a literal path listed after the param route is never reached.
   router.get('/:profileId', admin, (req: Request, res: Response) => {
-    const p = loadProfile(d.paths, req.params.profileId);
+    const p = loadProfile(d.paths, param(req, 'profileId'));
     if (!p) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Profile not found' } });
       return;
@@ -138,7 +139,7 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
   });
 
   router.patch('/:profileId', admin, (req: Request, res: Response) => {
-    const cur = loadProfile(d.paths, req.params.profileId);
+    const cur = loadProfile(d.paths, param(req, 'profileId'));
     if (!cur) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Profile not found' } });
       return;
@@ -167,15 +168,15 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
     }
     const next = patchShowProfile(cur, body);
     writeProfile(d.paths, next, 'automatic');
-    if (req.params.profileId === d.getActiveProfileId() && body.urlPresets) {
+    if (param(req, 'profileId') === d.getActiveProfileId() && body.urlPresets) {
       d.presets.replaceAll(next.urlPresets);
     }
-    const saved = loadProfile(d.paths, req.params.profileId)!;
+    const saved = loadProfile(d.paths, param(req, 'profileId'))!;
     res.json(toApiProfile(saved));
   });
 
   router.delete('/:profileId', admin, (req: Request, res: Response) => {
-    const id = req.params.profileId;
+    const id = param(req, 'profileId');
     if (id === d.getActiveProfileId()) {
       res.status(400).json({ error: { code: 'INVALID_MODE', message: 'Cannot delete the active profile' } });
       return;
@@ -194,7 +195,7 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
   });
 
   router.post('/:profileId/activate', admin, (req: Request, res: Response) => {
-    const p = setActiveProfile(d.paths, req.params.profileId);
+    const p = setActiveProfile(d.paths, param(req, 'profileId'));
     if (!p) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Profile not found' } });
       return;
@@ -208,7 +209,7 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
   });
 
   router.post('/:profileId/export', admin, async (req: Request, res: Response) => {
-    const p = loadProfile(d.paths, req.params.profileId);
+    const p = loadProfile(d.paths, param(req, 'profileId'));
     if (!p) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Profile not found' } });
       return;
@@ -276,7 +277,7 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
   });
 
   router.get('/:profileId/backups', admin, (req: Request, res: Response) => {
-    const id = req.params.profileId;
+    const id = param(req, 'profileId');
     if (!loadProfile(d.paths, id)) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Profile not found' } });
       return;
@@ -291,7 +292,7 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
   });
 
   router.post('/:profileId/backups', admin, (req: Request, res: Response) => {
-    const id = req.params.profileId;
+    const id = param(req, 'profileId');
     if (!loadProfile(d.paths, id)) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Profile not found' } });
       return;
@@ -306,8 +307,8 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
   });
 
   router.post('/:profileId/backups/:backupId/restore', admin, (req: Request, res: Response) => {
-    const id = req.params.profileId;
-    const env = restoreBackupIntoProfile(d.paths, id, req.params.backupId);
+    const id = param(req, 'profileId');
+    const env = restoreBackupIntoProfile(d.paths, id, param(req, 'backupId'));
     if (!env) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Backup not found' } });
       return;
@@ -317,14 +318,14 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
     }
     res.json({
       message: 'Profile restored from backup.',
-      timestamp: req.params.backupId,
+      timestamp: param(req, 'backupId'),
       restartRequired: true,
     });
   });
 
   router.get('/:profileId/backups/:backupId/download', admin, (req: Request, res: Response) => {
-    const id = req.params.profileId;
-    const fp = findBackupFile(d.paths, id, req.params.backupId);
+    const id = param(req, 'profileId');
+    const fp = findBackupFile(d.paths, id, param(req, 'backupId'));
     if (!fp) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Backup not found' } });
       return;
@@ -337,7 +338,7 @@ export function createProfilesRouter(d: ProfilesRouterDeps): Router {
   });
 
   router.delete('/:profileId/backups/:backupId', admin, (req: Request, res: Response) => {
-    const ok = deleteBackup(d.paths, req.params.profileId, req.params.backupId);
+    const ok = deleteBackup(d.paths, param(req, 'profileId'), param(req, 'backupId'));
     if (!ok) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Backup not found' } });
       return;

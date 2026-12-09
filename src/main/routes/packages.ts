@@ -13,6 +13,7 @@ import { requireOperator, requireAdmin } from './middleware';
 import type { StateStore } from '../state';
 import { claimOutput } from '../players/claims';
 import { validateColorPatch } from '../packages/controls-validate';
+import { param } from './params';
 
 /**
  * Packages API + render/control/asset serving.
@@ -140,7 +141,7 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   const assetUpload = multer({
     storage: multer.diskStorage({
       destination: (req, _file, cb) => {
-        const pkg = hub.find((req.params as { id: string }).id);
+        const pkg = hub.find(param(req, 'id'));
         if (!pkg) {
           cb(new Error('Package not found'), '');
           return;
@@ -168,9 +169,9 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   });
 
   router.post('/api/packages/:id/assets', assetUpload.single('file'), (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     if (!req.file) {
@@ -178,15 +179,15 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
       return;
     }
     res.json({
-      path: `/packages/${req.params.id}/assets/${req.file.filename}`,
+      path: `/packages/${param(req, 'id')}/assets/${req.file.filename}`,
       filename: req.file.filename,
     });
   });
 
   router.get('/api/packages/:id/assets', (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     const assetsDir = path.join(pkg.dir, 'assets');
@@ -200,7 +201,7 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
     res.json({
       assets: files.map((f) => ({
         filename: f,
-        path: `/packages/${req.params.id}/assets/${f}`,
+        path: `/packages/${param(req, 'id')}/assets/${f}`,
       })),
     });
   });
@@ -241,9 +242,9 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   });
 
   router.get('/api/packages/:id/state', (req: Request, res: Response) => {
-    const state = hub.getState(req.params.id);
+    const state = hub.getState(param(req, 'id'));
     if (!state) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     res.json({ state });
@@ -271,19 +272,19 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
     // into every connected output, and every output would then have it before
     // anyone noticed. Checked BEFORE hub.patchState so a rejected patch
     // applies nothing at all. See spec 18 §3.3.
-    const colorError = validateColorPatch(hub.find(req.params.id)?.manifest.controls, patch);
+    const colorError = validateColorPatch(hub.find(param(req, 'id'))?.manifest.controls, patch);
     if (colorError) {
       res.status(400).json({ error: { code: 'INVALID_MODE', message: colorError } });
       return;
     }
-    const next = hub.patchState(req.params.id, patch);
+    const next = hub.patchState(param(req, 'id'), patch);
     if (!next) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     // `delivered: 0` means the call succeeded and nothing was listening — it is
     // not an error (spec 16 §3.3, docs/designing-packages.md).
-    res.json({ state: next, delivered: presence.forPackage(req.params.id).renders });
+    res.json({ state: next, delivered: presence.forPackage(param(req, 'id')).renders });
   });
 
   // Spec 15's transport routes (below) now carry `delivered` too -- see the
@@ -291,7 +292,7 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
 
   /** GET /api/packages/:id/presence — presence for one package. */
   router.get('/api/packages/:id/presence', opGuard, (req: Request, res: Response) => {
-    res.json(presence.forPackage(req.params.id));
+    res.json(presence.forPackage(param(req, 'id')));
   });
 
   /** GET /api/presence — presence for every package, plus the raw client list. */
@@ -306,9 +307,9 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   // ── Transport (spec 15) ──────────────────────────────────────────────────
 
   router.get('/api/packages/:id/transport', operatorGuard, (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     const snapshot: Record<string, unknown> = {};
@@ -321,9 +322,9 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   });
 
   router.post('/api/packages/:id/transport/clear-all', operatorGuard, (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     const cleared = pkg.manifest.renders.filter((r) => r.transport).map((r) => r.id);
@@ -335,7 +336,9 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   });
 
   router.post('/api/packages/:id/transport/:renderId/:verb', operatorGuard, (req: Request, res: Response) => {
-    const { id, renderId, verb } = req.params;
+    const id = param(req, 'id');
+    const renderId = param(req, 'renderId');
+    const verb = param(req, 'verb');
     if (!TRANSPORT_VERBS.includes(verb as TransportVerb)) {
       res.status(400).json({
         error: { code: 'INVALID_VERB', message: `verb must be one of: ${TRANSPORT_VERBS.join(', ')}` },
@@ -394,8 +397,8 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
 
   // Claim an output for one package render (spec 25 §3.3). Same rules as /api/render/:type/output.
   router.post('/api/packages/:id/render/:renderId/output', opGuard, (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
-    const render = pkg?.manifest.renders.find((r) => r.id === req.params.renderId);
+    const pkg = hub.find(param(req, 'id'));
+    const render = pkg?.manifest.renders.find((r) => r.id === param(req, 'renderId'));
     if (!pkg || !render) {
       res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: 'Package or render not found' } });
       return;
@@ -414,8 +417,8 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   });
 
   router.get('/packages/:id/render/:renderId', (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
-    const render = pkg?.manifest.renders.find((r) => r.id === req.params.renderId);
+    const pkg = hub.find(param(req, 'id'));
+    const render = pkg?.manifest.renders.find((r) => r.id === param(req, 'renderId'));
     if (!pkg || !render) {
       res.status(404).type('text/plain').send('Package or render not found');
       return;
@@ -426,7 +429,7 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
 
   // Single-render convenience: /packages/:id/render serves the first render.
   router.get('/packages/:id/render', (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
       res.status(404).type('text/plain').send('Package not found');
       return;
@@ -446,7 +449,7 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
    *   3. neither                      → 404, as before.
    */
   router.get('/packages/:id/control', (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
       res.status(404).type('text/plain').send('Package or control UI not found');
       return;
@@ -471,10 +474,10 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
    * document rather than the whole manifest (spec 18 §3.6).
    */
   router.get('/api/packages/:id/controls', opGuard, (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg || !pkg.manifest.controls) {
       res.status(404).json({
-        error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' declares no controls` },
+        error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' declares no controls` },
       });
       return;
     }
@@ -490,13 +493,15 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
     });
   });
 
-  router.get('/packages/:id/assets/*', (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+  router.get('/packages/:id/assets/*rel', (req: Request, res: Response) => {
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
       res.status(404).type('text/plain').send('Package not found');
       return;
     }
-    const relStr = String((req.params as unknown as Record<string, string>)[0] ?? '');
+    // Express 5 (path-to-regexp v8): a named wildcard yields an array of segments.
+    const rel = req.params['rel'];
+    const relStr = Array.isArray(rel) ? rel.join('/') : (rel ?? '');
     // Assets are confined to the package's assets/ subdirectory.
     sendPackageFile(res, path.join(pkg.dir, 'assets'), relStr);
   });
@@ -512,9 +517,9 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   }
 
   router.get('/api/packages/:id/data', opGuard, (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     if (!dataSourcePoller) {
@@ -525,13 +530,13 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   });
 
   router.put('/api/packages/:id/data/:sourceId', adminGuard, (req: Request, res: Response) => {
-    const { pkg, source } = findDataSource(req.params.id, req.params.sourceId);
+    const { pkg, source } = findDataSource(param(req, 'id'), param(req, 'sourceId'));
     if (!pkg) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     if (!source) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Data source '${req.params.sourceId}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Data source '${param(req, 'sourceId')}' not found` } });
       return;
     }
     if (!dataOverrides || !dataSourcePoller) {
@@ -568,13 +573,13 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   });
 
   router.post('/api/packages/:id/data/:sourceId/refresh', opGuard, async (req: Request, res: Response) => {
-    const { pkg, source } = findDataSource(req.params.id, req.params.sourceId);
+    const { pkg, source } = findDataSource(param(req, 'id'), param(req, 'sourceId'));
     if (!pkg) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     if (!source) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Data source '${req.params.sourceId}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Data source '${param(req, 'sourceId')}' not found` } });
       return;
     }
     if (!dataSourcePoller) {
@@ -593,9 +598,9 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
   const MAX_WARNINGS_PER_RENDER = 32;
 
   router.post('/api/packages/:id/warnings', (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     const body = req.body as { renderId?: unknown; warnings?: unknown };
@@ -645,9 +650,9 @@ export function createPackagesRouter(deps: PackagesRouterDeps): Router {
       opened late is correct immediately rather than waiting for the next
       push frame. */
   router.get('/api/packages/:id/warnings', opGuard, (req: Request, res: Response) => {
-    const pkg = hub.find(req.params.id);
+    const pkg = hub.find(param(req, 'id'));
     if (!pkg) {
-      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${req.params.id}' not found` } });
+      res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Package '${param(req, 'id')}' not found` } });
       return;
     }
     res.json({ warnings: warningsStore.get(pkg.manifest.id) });

@@ -8,6 +8,7 @@ import { isVideoMime } from '../media-library/image-meta';
 import { createSlideshowEngine, type SlideshowEngine } from '../media-library/slideshow';
 import { stillsTakeOp, stillsClearOp } from '../media-library/stills-ops';
 import type { SlideshowTransition } from '../../shared/types';
+import { param } from './params';
 
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 const MAX_UPLOAD_FILES = 25;
@@ -215,7 +216,7 @@ export function createMediaLibraryRouter(
 
   // Unauthenticated: consumed by /render pages in OBS (no cookies on LAN).
   router.get('/:itemId/download', (req: Request, res: Response) => {
-    const { itemId } = req.params;
+    const itemId = param(req, 'itemId');
     const item = media.findById(itemId);
     if (!item) {
       res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Media item '${itemId}' not found` } });
@@ -262,7 +263,7 @@ export function createMediaLibraryRouter(
   });
 
   router.delete('/:itemId', opGuard, (req: Request, res: Response) => {
-    const { itemId } = req.params;
+    const itemId = param(req, 'itemId');
     if (!media.findById(itemId)) {
       res.status(404).json({ error: { code: 'ITEM_NOT_FOUND', message: `Media item '${itemId}' not found` } });
       return;

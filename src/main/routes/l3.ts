@@ -8,6 +8,7 @@ import type { L3ThemeStore } from '../l3/theme-store';
 import type { L3LogoStore } from '../l3/logo-store';
 import { requireOperator, requireAdmin } from './middleware';
 import { sniffImageMime, pngDimensions } from '../media-library/image-meta';
+import { param } from './params';
 
 const MIME_TO_EXT: Record<string, string> = {
   'image/png': 'png',
@@ -117,7 +118,7 @@ export function createL3Router(
 
   // Unauthenticated: consumed by /render pages in OBS (no cookies on LAN).
   router.get('/themes/:name/css', (req: Request, res: Response) => {
-    const theme = themes.findByName(req.params.name);
+    const theme = themes.findByName(param(req, 'name'));
     if (!theme) {
       res.status(404).type('text/plain').send('Theme not found');
       return;
@@ -201,7 +202,7 @@ export function createL3Router(
   );
 
   router.delete('/themes/:name', adminGuard, (req: Request, res: Response) => {
-    const { name } = req.params;
+    const name = param(req, 'name');
     const existing = themes.findByName(name);
     if (!existing) {
       res.status(404).json({
@@ -394,7 +395,7 @@ export function createL3Router(
   // ── Cue export (parameterised — must come after static paths) ───────────────
 
   router.get('/cues/:cueId/export', opGuard, async (req: Request, res: Response) => {
-    const { cueId } = req.params;
+    const cueId = param(req, 'cueId');
     const cue = cues.findById(cueId);
     if (!cue) {
       res.status(404).json({
@@ -545,7 +546,7 @@ export function createL3Router(
 
   // Unauthenticated: consumed by /graphics render pages (no cookies on LAN).
   router.get('/logos/:id/file', (req: Request, res: Response) => {
-    const logo = logos.findById(req.params.id);
+    const logo = logos.findById(param(req, 'id'));
     if (!logo) {
       res.status(404).type('text/plain').send('Logo not found');
       return;
@@ -559,11 +560,11 @@ export function createL3Router(
   });
 
   router.delete('/logos/:id', adminGuard, (req: Request, res: Response) => {
-    if (!logos.findById(req.params.id)) {
-      res.status(404).json({ error: { code: 'LOGO_NOT_FOUND', message: `Logo '${req.params.id}' not found` } });
+    if (!logos.findById(param(req, 'id'))) {
+      res.status(404).json({ error: { code: 'LOGO_NOT_FOUND', message: `Logo '${param(req, 'id')}' not found` } });
       return;
     }
-    logos.remove(req.params.id);
+    logos.remove(param(req, 'id'));
     res.status(204).end();
   });
 
@@ -605,7 +606,7 @@ export function createL3Router(
   });
 
   router.put('/cues/:cueId', adminGuard, (req: Request, res: Response) => {
-    const { cueId } = req.params;
+    const cueId = param(req, 'cueId');
     if (!cues.findById(cueId)) {
       res.status(404).json({ error: { code: 'CUE_NOT_FOUND', message: `Cue '${cueId}' not found` } });
       return;
@@ -635,7 +636,7 @@ export function createL3Router(
   });
 
   router.delete('/cues/:cueId', adminGuard, (req: Request, res: Response) => {
-    const { cueId } = req.params;
+    const cueId = param(req, 'cueId');
     if (!cues.findById(cueId)) {
       res.status(404).json({ error: { code: 'CUE_NOT_FOUND', message: `Cue '${cueId}' not found` } });
       return;

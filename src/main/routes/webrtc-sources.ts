@@ -16,6 +16,7 @@ import { requireAdmin, requireOperator } from './middleware';
 import { claimWebrtcSource } from '../players/webrtc-claim';
 import { checkWebrtcUrl, type WebrtcSource } from '../../shared/webrtc-sources';
 import { WebrtcSourceValidationError, type WebrtcSourcesStore } from '../webrtc-sources';
+import { param } from './params';
 
 export interface WebrtcSourcesRouterDeps {
   store: StateStore;
@@ -61,13 +62,13 @@ export function createWebrtcSourcesRouter(d: WebrtcSourcesRouterDeps): Router {
   });
 
   router.delete('/api/admin/webrtc-sources/:id', adminGuard, (req: Request, res: Response) => {
-    const id = req.params.id;
+    const id = param(req, 'id');
     if (!d.sources.remove(id)) return notFound(res, id);
     res.json({ ok: true });
   });
 
   router.post('/api/webrtc-sources/:id/output', opGuard, (req: Request, res: Response) => {
-    const id = req.params.id;
+    const id = param(req, 'id');
     const source = d.sources.findById(id);
     if (!source) return notFound(res, id);
     const raw = (req.body as { output?: unknown } | undefined)?.output;
