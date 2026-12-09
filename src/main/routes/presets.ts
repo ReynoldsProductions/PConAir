@@ -4,6 +4,7 @@ import type { AuthManager } from '../auth';
 import type { PresetsStore } from '../presets';
 import type { SessionMode } from '../../shared/types';
 import { requireOperator, requireAdmin, isValidUrl } from './middleware';
+import { param } from './params';
 
 export function createPresetsRouter(store: StateStore, auth: AuthManager, presets: PresetsStore): Router {
   const router = Router();
@@ -66,7 +67,7 @@ export function createPresetsRouter(store: StateStore, auth: AuthManager, preset
 
   // DELETE /api/presets/:id — delete preset (admin)
   router.delete('/:id', adminGuard, (req: Request, res: Response) => {
-    const { id } = req.params;
+    const id = param(req, 'id');
     if (!presets.findById(id)) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: `Preset '${id}' not found` } });
       return;

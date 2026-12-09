@@ -7,6 +7,7 @@ import type { AppSettings } from '../app-settings';
 import { requireOperator, isValidUrl } from './middleware';
 import { slideLoadOp, slideNextOp, slidePrevOp, slideGotoOp, slideReloadOp, slideOfflineModeOp } from '../services/slide-ops';
 import { gscStatusFields } from '../services/gsc-status';
+import { param } from './params';
 
 export interface SlidesRouterDeps {
   openGoogleAuthWindow?: () => void;
@@ -101,7 +102,7 @@ export function createSlidesRouter(store: StateStore, auth: AuthManager, deps: S
   // Thumbnail bytes (spec 25 §3.6). Unauthenticated like the other read paths
   // that render pages use (IP allowlist applies); ?rev=N is a cache-buster only.
   router.get('/thumbnail/:which', (req: Request, res: Response) => {
-    const which = req.params.which;
+    const which = param(req, 'which');
     if (which !== 'current' && which !== 'next') {
       res.status(404).json({ error: 'Unknown thumbnail' });
       return;

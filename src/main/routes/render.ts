@@ -5,6 +5,7 @@ import type { RenderBg, RenderContentType } from '../../shared/types';
 import { requireOperator } from './middleware';
 import { FRAME_HOOKS_JS } from '../player-shell/frame-hooks';
 import { claimOutput } from '../players/claims';
+import { param } from './params';
 
 const RENDER_TYPES: RenderContentType[] = ['slides', 'l3', 'stills', 'url'];
 const BG_MODES: RenderBg[] = ['transparent', 'black', 'white', 'chroma', 'opaque', 'matte'];
@@ -296,7 +297,7 @@ export function createRenderRouter(store: StateStore, auth: AuthManager): Router
 
   // Render pages are consumed by OBS/vMix — no cookies, LAN-only via IP allowlist.
   router.get('/render/:type', (req: Request, res: Response) => {
-    const type = req.params.type;
+    const type = param(req, 'type');
     if (!isRenderType(type)) {
       res.status(404).type('text/plain').send(`Unknown render type '${type}' (valid: ${RENDER_TYPES.join(', ')})`);
       return;
@@ -310,7 +311,7 @@ export function createRenderRouter(store: StateStore, auth: AuthManager): Router
   });
 
   router.post('/api/render/:type/background', opGuard, (req: Request, res: Response) => {
-    const type = req.params.type;
+    const type = param(req, 'type');
     if (!isRenderType(type)) {
       res.status(404).json({ error: { code: 'INVALID_MODE', message: `Unknown render type '${type}'` } });
       return;
@@ -342,7 +343,7 @@ export function createRenderRouter(store: StateStore, auth: AuthManager): Router
   // Claim an output for a content type. Warns (does not block) on local conflicts; a
   // player output (spec 25) shows one thing, so the previous claim is cleared and reported in `replaced`.
   router.post('/api/render/:type/output', opGuard, (req: Request, res: Response) => {
-    const type = req.params.type;
+    const type = param(req, 'type');
     if (!isRenderType(type)) {
       res.status(404).json({ error: { code: 'INVALID_MODE', message: `Unknown render type '${type}'` } });
       return;

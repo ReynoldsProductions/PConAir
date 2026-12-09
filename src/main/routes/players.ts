@@ -21,6 +21,7 @@ import type { PlayerHubInternal } from '../players/hub';
 import type { PlayerSessionStore } from '../players/http-access';
 import type { FailureLimiter } from '../auth';
 import { PLAYER_SESSION_COOKIE, PLAYER_SESSION_PATH, PLAYER_SESSION_TOKEN_HEADER, type PlayerSessionResponse } from '../../shared/players';
+import { param } from './params';
 
 export interface PlayersRouterDeps {
   auth: AuthManager;
@@ -124,7 +125,7 @@ export function createPlayersRouter(d: PlayersRouterDeps): Router {
   });
 
   router.patch('/api/admin/players/:id', adminGuard, (req, res) => {
-    const id = req.params.id;
+    const id = param(req, 'id');
     if (!d.registry.has(id)) return notFound(res);
     const name = (req.body as { name?: unknown } | undefined)?.name;
     const updated = typeof name === 'string' ? d.registry.rename(id, name) : null;
@@ -137,14 +138,14 @@ export function createPlayersRouter(d: PlayersRouterDeps): Router {
   });
 
   router.delete('/api/admin/players/:id', adminGuard, (req, res) => {
-    const id = req.params.id;
+    const id = param(req, 'id');
     if (!d.registry.has(id)) return notFound(res);
     d.hub.revoke(id);
     res.json({ ok: true });
   });
 
   router.post('/api/admin/players/:id/identify', opGuard, (req, res) => {
-    const id = req.params.id;
+    const id = param(req, 'id');
     if (!d.registry.has(id)) return notFound(res);
     const raw = (req.body as { seconds?: unknown } | undefined)?.seconds;
     if (raw !== undefined && (typeof raw !== 'number' || !Number.isFinite(raw))) {

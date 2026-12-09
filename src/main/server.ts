@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { type Express } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import http from 'http';
 import path from 'path';
@@ -536,7 +536,7 @@ export function createServer(deps: ServerDeps) {
     },
   };
 
-  const app = express();
+  const app: Express = express();
   if (trustForwardedFor) {
     app.set('trust proxy', 1);
   }

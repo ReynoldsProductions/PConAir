@@ -6,6 +6,7 @@ import type { AuthManager } from '../auth';
 import type { ProfilePaths } from '../profiles/paths';
 import { loadProfile, writeProfile } from '../profiles/bootstrap';
 import { requireOperator, requireAdmin } from './middleware';
+import { param } from './params';
 
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
@@ -73,7 +74,7 @@ export function createBackgroundRouter(d: BackgroundRouterDeps): Router {
       return;
     }
     const before = profile.backgroundPresets.length;
-    const updated = profile.backgroundPresets.filter((p) => p.id !== req.params['id']);
+    const updated = profile.backgroundPresets.filter((p) => p.id !== param(req, 'id'));
     if (updated.length === before) {
       res.status(404).json({ error: { code: 'PRESET_NOT_FOUND', message: 'Preset not found' } });
       return;

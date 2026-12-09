@@ -39,6 +39,7 @@ import {
   SPEED_STEP,
   FONT_SIZE_STEP,
 } from '../prompter/transport';
+import { param } from './params';
 
 export interface PrompterRouterDeps {
   store: StateStore;
@@ -534,7 +535,7 @@ export function createPrompterRouter(deps: PrompterRouterDeps): Router {
   });
 
   router.patch('/api/prompter/docs/:id', adminGuard, (req: Request, res: Response) => {
-    const { id } = req.params;
+    const id = param(req, 'id');
     const { name, docUrl, description } = req.body as { name?: unknown; docUrl?: unknown; description?: unknown };
     try {
       const updated = scriptDocsStore.update(id, {
@@ -557,7 +558,7 @@ export function createPrompterRouter(deps: PrompterRouterDeps): Router {
   });
 
   router.delete('/api/prompter/docs/:id', adminGuard, (req: Request, res: Response) => {
-    const { id } = req.params;
+    const id = param(req, 'id');
     if (!scriptDocsStore.findById(id)) {
       res.status(404).json({ error: { code: 'SCRIPT_DOC_NOT_FOUND', message: `No saved script matches id '${id}'.` } });
       return;
