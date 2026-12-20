@@ -1,0 +1,28 @@
+name: Dependency review
+
+on:
+  pull_request:
+
+# A second push to the same branch cancels the first — PR iteration should not
+# queue up runs against superseded commits.
+concurrency:
+  group: dependency-review-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Review only the dependencies a PR adds or changes: existing
+      # vulnerabilities are handled by the weekly security-audit workflow.
+      # Requires the repo dependency graph, which is available on public repos.
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
