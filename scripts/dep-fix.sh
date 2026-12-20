@@ -34,7 +34,8 @@ trap cleanup EXIT
 gh pr checkout "$PR"
 
 rc=0
-opencode run --auto --agent dep-fixer "Fix PR $PR" 2>&1 | tee "$LOG" || rc=${PIPESTATUS[0]}
+# Reasoning off: the default reasoning level caused runaway multi-thousand-token generations that blocked the single GPU.
+opencode run --auto --model "ollama/qwen3.8:27b#none" --agent dep-fixer "Fix PR $PR" 2>&1 | tee "$LOG" || rc=${PIPESTATUS[0]}
 
 # opencode exits 0 even when the agent gives up; treat the sentinel as failure.
 if [ "$rc" -eq 0 ] && grep -qxF 'FIXER GAVE UP' "$LOG"; then
