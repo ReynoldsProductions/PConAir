@@ -1,0 +1,109 @@
+name: Security audit
+
+on:
+  schedule:
+    # Mondays 06:00 UTC: advisories and Dependabot's monthly cycle move
+    # slowly, so weekly keeps detection latency low without stacking noise
+    # the way a daily check would.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+# The audit only reads the checkout and writes to the issue tracker.
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          # Keep in step with ci.yml and build-release.yml (Node 24).
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            packages/companion-module-pconair/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm run install:companion
+
+      - name: Audit production dependencies and file the issue
+        # npm audit's JSON output is untrusted: it is only counted with jq
+        # and written to report.md, then posted opaquely with --body-file —
+        # never interpolated into the shell. Untrusted text reaches the
+        # shell only as plain command output; repo-scoped inputs come via
+        # env, never via workflow-expression interpolation inside the run.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 1. Capture both audits. npm audit exits non-zero when it finds
+          # findings, and an empty or invalid file must count as 0 below,
+          # so swallow the exit status and let jq normalize the output.
+          npm audit --omit=dev --json > root-audit.json || true
+          (cd packages/companion-module-pconair && npm audit --omit=dev --json > ../../companion-audit.json || true)
+
+          # 2. Count high + critical per project; 0 for empty/invalid files.
+          count_findings() {
+            local n
+            n=$(jq '((.metadata.vulnerabilities.high // 0) + (.metadata.vulnerabilities.critical // 0))' "$1" 2>/dev/null) || n=0
+            case "$n" in
+              ''|*[!0-9]*) n=0 ;;
+            esac
+            printf '%s\n' "$n"
+          }
+
+          ROOT_COUNT=$(count_findings root-audit.json)
+          COMPANION_COUNT=$(count_findings companion-audit.json)
+          TOTAL=$((ROOT_COUNT + COMPANION_COUNT))
+
+          # 3. Build the report as a file. Vulnerability names and
+          # severities come straight from the audit JSON and are written
+          # verbatim — never evaluated as shell or YAML.
+          {
+            echo "## Security audit report"
+            echo
+            echo "Production-only findings (high/critical) as of $(date -u '+%Y-%m-%d %H:%M UTC')."
+            echo
+            echo "### Root project"
+            jq -r '.vulnerabilities // {} | to_entries[] | select(.value.severity == "high" or .value.severity == "critical") | "\(.value.name) (\(.value.severity))"' root-audit.json 2>/dev/null || true
+            echo
+            echo "### Companion module"
+            jq -r '.vulnerabilities // {} | to_entries[] | select(.value.severity == "high" or .value.severity == "critical") | "\(.value.name) (\(.value.severity))"' companion-audit.json 2>/dev/null || true
+          } > report.md
+
+          # 4. Ensure the label exists (idempotent).
+          gh label create security-audit \
+            --description "Open production-dependency security findings" \
+            --color b60205 || true
+
+          # 5. Dedupe: at most one open issue with this label.
+          ISSUE=$(gh issue list --label security-audit --state open --json number --jq '.[0].number // empty')
+
+          if [ "$TOTAL" -gt 0 ]; then
+            # 6. Create the issue once, then update it on every later run.
+            TITLE="Security audit: $TOTAL high/critical in production dependencies"
+            if [ -z "$ISSUE" ]; then
+              gh issue create --title "$TITLE" --label security-audit --body-file report.md
+              echo "security-audit: $TOTAL high/critical production findings (root=$ROOT_COUNT, companion=$COMPANION_COUNT); created a new issue."
+            else
+              gh issue edit "$ISSUE" --title "$TITLE" --body-file report.md
+              echo "security-audit: $TOTAL high/critical production findings (root=$ROOT_COUNT, companion=$COMPANION_COUNT); updated open issue #$ISSUE."
+            fi
+          elif [ -n "$ISSUE" ]; then
+            # 7. Clean sweep: close the stale issue with a dated note.
+            gh issue comment "$ISSUE" --body "No high/critical production findings as of $(date -u +%F). Closing."
+            gh issue close "$ISSUE"
+            echo "security-audit: no high/critical production findings; closed issue #$ISSUE."
+          else
+            echo "security-audit: no high/critical production findings; no open issue to close."
+          fi
