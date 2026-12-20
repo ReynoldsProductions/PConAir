@@ -1,0 +1,12 @@
+# NOT installed by default - a human installs this after review (see docs/dependabot-automation.md).
+[Unit]
+Description=Run the security audit fixer watcher every 6 hours
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+Persistent=false
+Unit=audit-watch.service
+
+[Install]
+WantedBy=timers.target
