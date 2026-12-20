@@ -4,12 +4,12 @@ import { isClientIpAllowlisted } from '../src/main/security/ip-allowlist';
 // Characterization tests for src/main/security/ip-allowlist.ts on the CURRENT
 // dependency versions (ip-address ^10.2.0). Written before V2 bumps versions.
 //
-// KNOWN BUG (fixed by V1b): ip-allowlist.ts calls
+// KNOWN BUG FIXED IN V1b: ip-allowlist.ts used to call
 // `cidr.isInSubnet(client)` with the receiver and argument reversed
-// (ip-address semantics: `a.isInSubnet(b)` == "a is inside b"). As a result
-// every CIDR entry — IPv4 and IPv6 — fails to match an in-range client and
-// the list fails closed (denies). Those allow cases are asserted as `it.fails`
-// below so this suite passes today and will still pass after V1b flips them.
+// (ip-address semantics: `a.isInSubnet(b)` == "a is inside b"), so every CIDR
+// entry — IPv4 and IPv6 — failed to match an in-range client. V1b swapped the
+// receiver and argument, so the former `it.fails` allow cases below are plain
+// passing tests.
 
 describe('isClientIpAllowlisted', () => {
   describe('enabled=false', () => {
@@ -30,53 +30,48 @@ describe('isClientIpAllowlisted', () => {
   });
 
   describe('CIDR entries (IPv4)', () => {
-    it.fails(
-      "allows '192.168.1.5' for entry '192.168.1.0/24'",
-      () => {
-        const prefs = { enabled: true, entries: ['192.168.1.0/24'] };
-        expect(isClientIpAllowlisted('192.168.1.5', prefs)).toBe(true);
-      },
-      // KNOWN BUG: reversed isInSubnet args in ip-allowlist.ts; V1b fixes this and flips these to it()
-    );
+    it("allows '192.168.1.5' for entry '192.168.1.0/24'", () => {
+      const prefs = { enabled: true, entries: ['192.168.1.0/24'] };
+      expect(isClientIpAllowlisted('192.168.1.5', prefs)).toBe(true);
+    });
+
+    it("denies '192.168.2.5' for entry '192.168.1.0/24'", () => {
+      const prefs = { enabled: true, entries: ['192.168.1.0/24'] };
+      expect(isClientIpAllowlisted('192.168.2.5', prefs)).toBe(false);
+    });
 
     it("denies '10.0.0.5' for entry '192.168.1.0/24'", () => {
       const prefs = { enabled: true, entries: ['192.168.1.0/24'] };
       expect(isClientIpAllowlisted('10.0.0.5', prefs)).toBe(false);
     });
 
-    it.fails(
-      "allows IPv4-mapped client '::ffff:192.168.1.5' for entry '192.168.1.0/24'",
-      () => {
-        const prefs = { enabled: true, entries: ['192.168.1.0/24'] };
-        expect(isClientIpAllowlisted('::ffff:192.168.1.5', prefs)).toBe(true);
-      },
-      // KNOWN BUG: reversed isInSubnet args in ip-allowlist.ts; V1b fixes this and flips these to it()
-    );
+    it("allows IPv4-mapped client '::ffff:192.168.1.5' for entry '192.168.1.0/24'", () => {
+      const prefs = { enabled: true, entries: ['192.168.1.0/24'] };
+      expect(isClientIpAllowlisted('::ffff:192.168.1.5', prefs)).toBe(true);
+    });
   });
 
   describe('CIDR entries (IPv6)', () => {
-    it.fails(
-      "allows 'fd00::1' for entry 'fd00::/8'",
-      () => {
-        const prefs = { enabled: true, entries: ['fd00::/8'] };
-        expect(isClientIpAllowlisted('fd00::1', prefs)).toBe(true);
-      },
-      // KNOWN BUG: reversed isInSubnet args in ip-allowlist.ts; V1b fixes this and flips these to it()
-    );
+    it("allows 'fd00::1' for entry 'fd00::/8'", () => {
+      const prefs = { enabled: true, entries: ['fd00::/8'] };
+      expect(isClientIpAllowlisted('fd00::1', prefs)).toBe(true);
+    });
+
+    it("allows 'fd12::1' for entry 'fd00::/8' and denies 'fe00::1'", () => {
+      const prefs = { enabled: true, entries: ['fd00::/8'] };
+      expect(isClientIpAllowlisted('fd12::1', prefs)).toBe(true);
+      expect(isClientIpAllowlisted('fe00::1', prefs)).toBe(false);
+    });
 
     it("denies '2001:db8::1' for entry 'fd00::/8'", () => {
       const prefs = { enabled: true, entries: ['fd00::/8'] };
       expect(isClientIpAllowlisted('2001:db8::1', prefs)).toBe(false);
     });
 
-    it.fails(
-      "allows link-local 'fe80::1' for entry 'fe80::/10'",
-      () => {
-        const prefs = { enabled: true, entries: ['fe80::/10'] };
-        expect(isClientIpAllowlisted('fe80::1', prefs)).toBe(true);
-      },
-      // KNOWN BUG: reversed isInSubnet args in ip-allowlist.ts; V1b fixes this and flips these to it()
-    );
+    it("allows link-local 'fe80::1' for entry 'fe80::/10'", () => {
+      const prefs = { enabled: true, entries: ['fe80::/10'] };
+      expect(isClientIpAllowlisted('fe80::1', prefs)).toBe(true);
+    });
   });
 
   describe('empty and whitespace entries', () => {
