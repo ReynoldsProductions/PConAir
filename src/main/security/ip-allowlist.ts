@@ -21,12 +21,12 @@ function matchesEntry(clientIp: string, entry: string): boolean {
     try {
       const cidr = new Address4(e);
       if (!Address4.isValid(ip)) return false;
-      return cidr.isInSubnet(new Address4(ip));
+      return new Address4(ip).isInSubnet(cidr);
     } catch {
       try {
         const cidr6 = new Address6(e);
         if (!Address6.isValid(clientIp)) return false;
-        return cidr6.isInSubnet(new Address6(clientIp));
+        return new Address6(clientIp).isInSubnet(cidr6);
       } catch {
         return false;
       }
