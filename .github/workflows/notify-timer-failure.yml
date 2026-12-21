@@ -1,0 +1,61 @@
+name: Notify timer failure
+
+# WHY: a systemd OnFailure hook on the agent host dispatches this so the
+# failure is reported by the github-actions bot, which notifies the owner.
+# An issue the owner's own token opened would not, because GitHub never
+# notifies you about your own actions. One open issue per failing timer;
+# repeat failures just add a comment to the same issue.
+on:
+  workflow_dispatch:
+    inputs:
+      unit:
+        description: 'Failing systemd unit'
+        type: choice
+        required: true
+        options:
+          - dep-watch
+          - audit-watch
+
+# Only needs to write issues; nothing else.
+permissions:
+  issues: write
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report the timer failure as an issue
+        # The unit name is passed only through env; the run block never
+        # interpolates workflow expressions.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UNIT: ${{ inputs.unit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TITLE="Agent timer failed: $UNIT"
+          BODY=$(mktemp)
+
+          # 1. Ensure the label exists (idempotent).
+          gh label create timer-failure --color B60205 --description "agent timer failure" 2>/dev/null || true
+
+          # 2. Dedupe: find an open issue with exactly this title.
+          ISSUE=$(gh issue list --label timer-failure --state open --json number,title --jq ".[] | select(.title == \"$TITLE\") | .number" || true)
+
+          if [ -n "$ISSUE" ]; then
+            # 3. Failure already reported; note the repeat on the same issue.
+            printf '%s\n' "@ReynoldsProductions failed again." > "$BODY"
+            gh issue comment "$ISSUE" --body-file "$BODY"
+            rm -f "$BODY"
+            echo "notify-timer-failure: $UNIT failed again; commented on issue #$ISSUE."
+            exit 0
+          fi
+
+          # 4. First failure: create the issue with a @mention and a check hint.
+          printf '%s\n' \
+            "@ReynoldsProductions the $UNIT timer on the agent host failed. Check: journalctl --user -u $UNIT.service" > "$BODY"
+          gh issue create --title "$TITLE" --label timer-failure --body-file "$BODY"
+          rm -f "$BODY"
+          echo "notify-timer-failure: created issue for $UNIT timer failure."
