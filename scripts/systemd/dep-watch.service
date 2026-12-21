@@ -1,5 +1,6 @@
 # NOT installed by default - a human installs this after review (see docs/dependabot-automation.md).
 [Unit]
+OnFailure=notify-failure@dep-watch.service
 Description=Dependabot fixer watcher (dep-watch)
 
 [Service]

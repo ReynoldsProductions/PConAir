@@ -1,0 +1,9 @@
+# NOT installed by default - a human installs this after review (see docs/dependabot-automation.md).
+# When an agent timer's service fails, dispatch the notify-timer-failure workflow so the
+# github-actions bot opens an issue @mentioning the owner (GitHub never notifies you of your own actions).
+[Unit]
+Description=Report failure of %i via GitHub workflow
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/gh workflow run notify-timer-failure.yml --repo ReynoldsProductions/PConAir -f unit=%i
