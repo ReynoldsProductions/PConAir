@@ -72,6 +72,32 @@ qwen3.8:27b via opencode, task by task, per
   `.github/workflows/dependabot-triage.yml`.
 - Turn off repository auto-merge (`allow_auto_merge`).
 
+## Models: which model for which job
+
+The fixer and the other local agents run through opencode on Ollama (SkullAi,
+one Quadro P6000 24 GB), reasoning off (`#none`). Two bakeoffs (2026-12-19 and
+2026-12-24; 3 runs per model on one task, so indicative only) compared a dense
+27B with several mixture-of-experts (MoE) models on a replayed Dependabot fix.
+The task was `@companion-module/base` 2.1.3 -> 2.2.2, whose real fix was a
+two-file pin back to `~1.15.1`.
+
+| Model | Passed | Speed (tokens/s) | Use it for |
+|---|---|---|---|
+| `qwen3.8:27b` (dense) | 2 of 3 | ~31 | **Default.** The Dependabot fixer, the audit fixer, and any edit that has to be right. A run takes 10-20 minutes; about one in three times out. |
+| `qwen3-coder:30b` (MoE) | 1 of 3 | ~62 | **Fast lane.** First drafts, boilerplate, docs, read-only exploration. Always behind a diff-scope check: in two failed runs it edited 10 and 6 files. |
+| `qwen3.6:27b-coding`, Qwen4-35B-A3B, Qwen3-Next-80B-A3B | 0 of 3 each | 33 / 48 / 38 | Tested and removed. Larger MoE models were not more accurate than the dense 27B on this task. |
+
+Rules that held in both bakeoffs:
+- Keep reasoning off; the default caused runaway generations that blocked the GPU.
+- Never trust the model's "done": the acceptance check (typecheck and tests) decides.
+- CI and workflow YAML written by either model had bugs in the earlier bakeoff, so review it.
+- Security-critical code (auth, sessions, CSRF, crypto) is not delegated without line-by-line review.
+- After a timeout, run `docker exec ollama ollama stop <model>`; Ollama keeps generating after the client dies.
+
+Possible follow-ups, not implemented: one automatic retry for a PR whose first
+fixer run timed out (see Known limits), and more `TimeoutStartSec` headroom in
+`dep-watch.service` if attempts are lengthened.
+
 ## Known limits
 
 - The workflows are untested until a real Dependabot PR arrives (no PR has
@@ -84,3 +110,5 @@ qwen3.8:27b via opencode, task by task, per
   by design, never auto-merged and off-limits to the fixer.
 - A PR that has been attempted is never retried: if the fixer's push still
   fails CI, it stays labelled `needs-fix` + `fix-attempted` for a human.
+  The 27B passed two of three bakeoff runs, so a first-run timeout is a
+  real possibility (see the model section above).
