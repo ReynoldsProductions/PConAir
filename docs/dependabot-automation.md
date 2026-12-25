@@ -117,4 +117,5 @@ of `dep-watch.service`.
 - A PR that has been attempted is not retried after a normal run: if the
   fixer's push still fails CI, it stays labelled `needs-fix` + `fix-attempted`
   for a human. The one exception is a time-cap timeout, which gets one retry.
-- `scripts/audit-fix.sh` and `audit-watch.sh` have no time cap or retry yet.
+- `scripts/audit-fix.sh` caps its one fixer pass at 30 minutes
+  (`AUDIT_FIX_TIMEOUT`); a timeout hands the issue to a human, with no retry.
