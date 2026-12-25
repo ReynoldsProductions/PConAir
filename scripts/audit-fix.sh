@@ -284,10 +284,22 @@ checks_green() {
 if ! checks_green; then
   FIXER_LOG="$(mktemp)"
   FIXER_RC=0
-  opencode run --auto --model "ollama/qwen3.8:27b#none" --agent audit-fixer \
-    "Fix the failures caused by the dependency bump for issue $ISSUE" 2>&1 | tee "$FIXER_LOG"
-  # tee always succeeds, so capture the opencode rc from PIPESTATUS[0].
-  FIXER_RC=${PIPESTATUS[0]}
+  # Capped like dep-fix.sh (see there for why 30 minutes). `|| ...` keeps set -e
+  # from aborting the script when opencode or the cap fails, so the failure
+  # reaches the escalation path below.
+  FIX_TIMEOUT="${AUDIT_FIX_TIMEOUT:-1800}"
+  MODEL_NAME="${AUDIT_FIX_MODEL:-qwen3.8:27b}"
+  timeout --kill-after=30 "$FIX_TIMEOUT" opencode run --auto --model "ollama/${MODEL_NAME}#none" --agent audit-fixer \
+    "Fix the failures caused by the dependency bump for issue $ISSUE" 2>&1 | tee "$FIXER_LOG" || FIXER_RC=${PIPESTATUS[0]}
+  if [ "$FIXER_RC" -eq 124 ]; then
+    echo "audit-fix: fixer timed out after ${FIX_TIMEOUT}s" >&2
+    # Ollama keeps generating after the client dies and would block the GPU.
+    docker exec ollama ollama stop "$MODEL_NAME" >/dev/null 2>&1 || true
+    rm -f "$FIXER_LOG"
+    git checkout -- .
+    git clean -fdq
+    escalate "fixer timed out after ${FIX_TIMEOUT}s"
+  fi
   # opencode may exit 0 even when the agent gives up; treat the sentinel as failure.
   if [ "$FIXER_RC" -eq 0 ] && grep -qxF 'FIXER GAVE UP' "$FIXER_LOG"; then
     FIXER_RC=1
