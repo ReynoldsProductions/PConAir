@@ -26,8 +26,11 @@ qwen3.8:27b via opencode, task by task, per
    a time). It labels the PR `fix-attempted` first, then runs
    `scripts/dep-fix.sh <pr>`.
 5. **`dep-fix.sh`** checks the PR branch out (refusing a dirty working tree),
-   runs the `dep-fixer` agent via `opencode run --auto --agent dep-fixer`,
-   and returns to the original branch.
+   runs the `dep-fixer` agent via `opencode run --auto --agent dep-fixer`
+   under a 30-minute cap (`DEP_FIX_TIMEOUT`, seconds), and returns to the
+   original branch. If the cap is hit it unloads the model from Ollama,
+   discards half-finished edits and exits 124; `dep-watch.sh` then allows one
+   retry (see Labels).
 6. **The `dep-fixer` agent** (`.opencode/agents/dep-fixer.md`) runs
    `npm ci && npm run install:companion && npm run typecheck && npm test`,
    makes the smallest source change that fixes the failures, commits `fix:
@@ -42,7 +45,8 @@ qwen3.8:27b via opencode, task by task, per
 | Label | Who sets it | Meaning | What a human does |
 |---|---|---|---|
 | `needs-fix` | Triage workflow, when CI fails on a `dependabot/*` branch | Failing Dependabot PR, queued for the fixer | Nothing, unless it is still failing later: the watcher picks up the oldest one within ~30 min |
-| `fix-attempted` | `dep-watch.sh`, before running the fixer | The fixer agent has already tried this PR; the watcher will never retry it | If CI is still red after the fix, fix or merge it manually (the loop will not touch it again) |
+| `fix-attempted` | `dep-watch.sh`, before running the fixer | The fixer agent has already tried this PR; the watcher will not retry it (except after a first timeout, see `fix-timeout-1`) | If CI is still red after the fix, fix or merge it manually (the loop will not touch it again) |
+| `fix-timeout-1` | `dep-watch.sh`, when the first fixer run hits the time cap | The fixer timed out once; `fix-attempted` is removed so the next watcher run retries the PR once. A second timeout adds `needs-human`. | Nothing; look at the PR only if it ends up `needs-human` |
 | `needs-human` | Auto-merge workflow (major, `electron`, `@electron-forge/*`, or `src/main/` change); fixer agent or `dep-fix.sh` on give-up | Needs human review: risky update or the fixer gave up | Review the PR (major bumps and any `src/main/**` / Electron work are always human-only), fix or merge by hand |
 
 ## Human-only setup (checklist)
@@ -94,9 +98,11 @@ Rules that held in both bakeoffs:
 - Security-critical code (auth, sessions, CSRF, crypto) is not delegated without line-by-line review.
 - After a timeout, run `docker exec ollama ollama stop <model>`; Ollama keeps generating after the client dies.
 
-Possible follow-ups, not implemented: one automatic retry for a PR whose first
-fixer run timed out (see Known limits), and more `TimeoutStartSec` headroom in
-`dep-watch.service` if attempts are lengthened.
+A fixer run is capped at 30 minutes (`DEP_FIX_TIMEOUT`). The bakeoff passes all
+finished in under 12 minutes, and every failure was a runaway that hit the
+cap. A first timeout gets one retry; a second hands the PR to a human. Two
+capped attempts take at most about an hour, inside the 2 h `TimeoutStartSec`
+of `dep-watch.service`.
 
 ## Known limits
 
@@ -108,7 +114,7 @@ fixer run timed out (see Known limits), and more `TimeoutStartSec` headroom in
   never starts a second while one is running.
 - Electron upgrades and any change under `src/main/` always need a human —
   by design, never auto-merged and off-limits to the fixer.
-- A PR that has been attempted is never retried: if the fixer's push still
-  fails CI, it stays labelled `needs-fix` + `fix-attempted` for a human.
-  The 27B passed two of three bakeoff runs, so a first-run timeout is a
-  real possibility (see the model section above).
+- A PR that has been attempted is not retried after a normal run: if the
+  fixer's push still fails CI, it stays labelled `needs-fix` + `fix-attempted`
+  for a human. The one exception is a time-cap timeout, which gets one retry.
+- `scripts/audit-fix.sh` and `audit-watch.sh` have no time cap or retry yet.

@@ -33,9 +33,26 @@ trap cleanup EXIT
 
 gh pr checkout "$PR"
 
+# Per-run cap. Bakeoff passes finished in under 12 minutes; every failure was a
+# runaway that hit the cap. Two capped attempts (see dep-watch.sh) stay well
+# inside the 2 h TimeoutStartSec of dep-watch.service.
+FIX_TIMEOUT="${DEP_FIX_TIMEOUT:-1800}"
+MODEL_NAME="${DEP_FIX_MODEL:-qwen3.8:27b}"
+
 rc=0
 # Reasoning off: the default reasoning level caused runaway multi-thousand-token generations that blocked the single GPU.
-opencode run --auto --model "ollama/qwen3.8:27b#none" --agent dep-fixer "Fix PR $PR" 2>&1 | tee "$LOG" || rc=${PIPESTATUS[0]}
+timeout --kill-after=30 "$FIX_TIMEOUT" opencode run --auto --model "ollama/${MODEL_NAME}#none" --agent dep-fixer "Fix PR $PR" 2>&1 | tee "$LOG" || rc=${PIPESTATUS[0]}
+
+# Exit 124 means the cap was hit. Do not label needs-human here: dep-watch.sh
+# allows one retry. Ollama keeps generating after the client dies, so unload
+# the model, and drop any half-finished edits before the branch is left.
+if [ "$rc" -eq 124 ]; then
+  echo "dep-fix: timed out after ${FIX_TIMEOUT}s on PR $PR" >&2
+  docker exec ollama ollama stop "$MODEL_NAME" >/dev/null 2>&1 || true
+  git reset --hard -q HEAD
+  git clean -fdq
+  exit 124
+fi
 
 # opencode exits 0 even when the agent gives up; treat the sentinel as failure.
 if [ "$rc" -eq 0 ] && grep -qxF 'FIXER GAVE UP' "$LOG"; then
