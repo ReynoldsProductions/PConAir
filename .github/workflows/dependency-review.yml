@@ -22,7 +22,7 @@ jobs:
       # Review only the dependencies a PR adds or changes: existing
       # vulnerabilities are handled by the weekly security-audit workflow.
       # Requires the repo dependency graph, which is available on public repos.
-      - uses: actions/dependency-review-action@v4
+      - uses: actions/dependency-review-action@v5
         with:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
