@@ -17,7 +17,7 @@ permissions:
 jobs:
   notify:
     runs-on: ubuntu-latest
-    if: github.event.label.name == 'needs-human' || github.event.label.name == 'security'
+    if: github.event.label.name == 'needs-human' || github.event.label.name == 'needs-review' || github.event.label.name == 'security'
     steps:
       - name: Mention the owner in the PR (once)
         # Values are passed only through env; the run block never

@@ -24,6 +24,9 @@ updates:
     ignore:
       - dependency-name: typescript
         versions: [">=7"]
+      # ts-loader 10 requires TypeScript >=7.1; same hold as above.
+      - dependency-name: ts-loader
+        versions: [">=10"]
     labels:
       - dependencies
 

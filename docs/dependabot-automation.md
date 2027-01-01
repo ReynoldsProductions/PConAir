@@ -9,11 +9,13 @@ qwen3.8:27b via opencode, task by task, per
 
 1. **Dependabot opens a PR.** CI (workflow `CI`, job `test`) runs on it.
 2. **`dependabot-automerge`** (on `pull_request` opened/synchronize/reopened,
-   only for `dependabot[bot]`) fetches update metadata. If the update type is
-   `semver-patch` or `semver-minor`, the dependency is not `electron` or
-   `@electron-forge/*`, and `gh pr diff --name-only` shows nothing under
-   `src/main/`, it runs `gh pr merge --auto --squash` — the PR merges once CI
-   is green. Anything else gets the `needs-human` label.
+   for every push to a Dependabot-authored PR) fetches update metadata. If the
+   update type is `semver-patch` or `semver-minor`, the dependency is not
+   `electron` or `@electron-forge/*`, and nothing under `src/main/` changed, it
+   runs `gh pr merge --auto --squash` — the PR merges once the required checks
+   pass. Anything else has auto-merge disarmed and gets `needs-review`. A PR
+   with a non-Dependabot commit (the fixer's) is also held if it changes
+   `tests/`, `scripts/`, `.github/`, `.opencode/`, or a vitest/tsconfig file.
 3. **If CI fails**, the `dependabot-triage` workflow (on `workflow_run` of
    `CI` completion, only for `dependabot/*` head branches) posts one comment
    on the PR with the failed job names and the last 40 lines of the failing
@@ -47,26 +49,22 @@ qwen3.8:27b via opencode, task by task, per
 | `needs-fix` | Triage workflow, when CI fails on a `dependabot/*` branch | Failing Dependabot PR, queued for the fixer | Nothing, unless it is still failing later: the watcher picks up the oldest one within a day |
 | `fix-attempted` | `dep-watch.sh`, before running the fixer | The fixer agent has already tried this PR; the watcher will not retry it (except after a first timeout, see `fix-timeout-1`) | If CI is still red after the fix, fix or merge it manually (the loop will not touch it again) |
 | `fix-timeout-1` | `dep-watch.sh`, when the first fixer run hits the time cap | The fixer timed out once; `fix-attempted` is removed so the next watcher run retries the PR once. A second timeout adds `needs-human`. | Nothing; look at the PR only if it ends up `needs-human` |
-| `needs-human` | Auto-merge workflow (major, `electron`, `@electron-forge/*`, or `src/main/` change); fixer agent or `dep-fix.sh` on give-up | Needs human review: risky update or the fixer gave up | Review the PR (major bumps and any `src/main/**` / Electron work are always human-only), fix or merge by hand |
+| `needs-review` | Auto-merge workflow | Held by policy: major, Electron, `src/main/`, or a changed check. The fixer still works on it if CI fails. | Review and merge by hand |
+| `needs-human` | Fixer agent or `dep-fix.sh` on give-up (or two timeouts) | The fixer could not do it | Fix or merge by hand |
 
-## Human-only setup (checklist)
+## Setup
 
-- [ ] Add branch protection on `main` requiring the status check `test`
-      (and no force push). **Do this before enabling auto-merge**, otherwise
-      `gh pr merge --auto` merges immediately without waiting for CI.
-- [ ] Enable repository auto-merge (`allow_auto_merge`).
-- [ ] Confirm Actions workflow permissions (Settings → Actions → permissions)
-      allow the workflows' declared permissions: `contents: write`,
-      `pull-requests: write` (auto-merge); `pull-requests: write`,
-      `issues: write`, `actions: read` (triage).
-- [ ] Confirm `gh` auth on SkullAi has `repo` scope (the watcher and fixer
-      call `gh` directly).
-- [ ] Do one manual dry run: `scripts/dep-watch.sh` from the repo root
-      (should print `dep-watch: no open PRs need fixing` when nothing is queued).
-- [ ] Install the user timer: copy `scripts/systemd/dep-watch.service` and
-      `scripts/systemd/dep-watch.timer` to `~/.config/systemd/user/`, then
-      `systemctl --user daemon-reload` and
-      `systemctl --user enable --now dep-watch.timer`.
+- A ruleset on `main` requiring the checks `test` and `dependency-review`, with
+  no force push or deletion. **Without required checks, `gh pr merge --auto`
+  merges immediately without waiting for CI.**
+- Repository auto-merge (`allow_auto_merge`) enabled.
+- `gh` auth on SkullAi with `repo` scope.
+- A dedicated clone for the watchers:
+  `git clone https://github.com/ReynoldsProductions/PConAir.git ~/agents/PConAir`.
+- The user timer: copy `scripts/systemd/dep-watch.service`,
+  `dep-watch.timer`, the `audit-watch` pair and `notify-failure@.service` to `~/.config/systemd/user/`,
+  then `systemctl --user daemon-reload` and
+  `systemctl --user enable --now dep-watch.timer`.
 
 ## How to disable
 
@@ -106,13 +104,11 @@ of `dep-watch.service`.
 
 ## Known limits
 
-- The workflows are untested until a real Dependabot PR arrives (no PR has
-  triggered them yet).
 - `shellcheck` and `actionlint` were not available when this was written;
   the scripts were checked with `bash -n` and `systemd-analyze verify` only.
 - SkullAi has a single GPU, so the watcher handles one fix at a time and
   never starts a second while one is running.
-- Electron upgrades and any change under `src/main/` always need a human —
+- Electron upgrades and any change under `src/main/` always need review —
   by design, never auto-merged and off-limits to the fixer.
 - A PR that has been attempted is not retried after a normal run: if the
   fixer's push still fails CI, it stays labelled `needs-fix` + `fix-attempted`
