@@ -10,7 +10,8 @@ qwen3.8:27b via opencode, task by task, per
 1. **Dependabot opens a PR.** CI (workflow `CI`, job `test`) runs on it.
 2. **`dependabot-automerge`** (on `pull_request` opened/synchronize/reopened,
    for every push to a Dependabot-authored PR) fetches update metadata. If the
-   update type is `semver-patch` or `semver-minor`, the dependency is not
+   update type is `semver-patch` or `semver-minor` (or `semver-major` for GitHub
+   Actions), the dependency is not
    `electron` or `@electron-forge/*`, and nothing under `src/main/` changed, it
    runs `gh pr merge --auto --squash` — the PR merges once the required checks
    pass. Anything else has auto-merge disarmed and gets `needs-review`. A PR
@@ -49,7 +50,7 @@ qwen3.8:27b via opencode, task by task, per
 | `needs-fix` | Triage workflow, when CI fails on a `dependabot/*` branch | Failing Dependabot PR, queued for the fixer | Nothing, unless it is still failing later: the watcher picks up the oldest one within a day |
 | `fix-attempted` | `dep-watch.sh`, before running the fixer | The fixer agent has already tried this PR; the watcher will not retry it (except after a first timeout, see `fix-timeout-1`) | If CI is still red after the fix, fix or merge it manually (the loop will not touch it again) |
 | `fix-timeout-1` | `dep-watch.sh`, when the first fixer run hits the time cap | The fixer timed out once; `fix-attempted` is removed so the next watcher run retries the PR once. A second timeout adds `needs-human`. | Nothing; look at the PR only if it ends up `needs-human` |
-| `needs-review` | Auto-merge workflow | Held by policy: major, Electron, `src/main/`, or a changed check. The fixer still works on it if CI fails. | Review and merge by hand |
+| `needs-review` | Auto-merge workflow | Held by policy: non-Actions major, Electron, `src/main/`, or a changed check. The fixer still works on it if CI fails. | Review and merge by hand |
 | `needs-human` | Fixer agent or `dep-fix.sh` on give-up (or two timeouts) | The fixer could not do it | Fix or merge by hand |
 
 ## Setup

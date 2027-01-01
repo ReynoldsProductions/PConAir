@@ -31,7 +31,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function run(opts: { type?: string; deps?: string; files?: string; authors?: string } = {}): string {
+function run(opts: { ecosystem?: string; type?: string; deps?: string; files?: string; authors?: string } = {}): string {
   const log = join(dir, 'log');
   writeFileSync(log, '');
   execFileSync('bash', ['--norc', '-eo', 'pipefail', '-c', policy], {
@@ -42,6 +42,7 @@ function run(opts: { type?: string; deps?: string; files?: string; authors?: str
       PR_URL: 'https://example.invalid/pr/1',
       PR_NUMBER: '1',
       UPDATE_TYPE: opts.type ?? 'version-update:semver-minor',
+      ECOSYSTEM: opts.ecosystem ?? 'npm_and_yarn',
       DEPENDENCY_NAMES: opts.deps ?? 'uuid',
       STUB_FILES: opts.files ?? 'package.json package-lock.json',
       STUB_AUTHORS: opts.authors ?? 'dependabot[bot]',
@@ -70,6 +71,24 @@ describe('dependabot auto-merge policy', () => {
 
   it('holds a major bump', () => {
     expectHeld(run({ type: 'version-update:semver-major' }));
+  });
+
+  it('arms auto-merge for a major GitHub Actions bump', () => {
+    const log = run({
+      ecosystem: 'github_actions',
+      type: 'version-update:semver-major',
+      files: '.github/workflows/ci.yml',
+    });
+    expect(log).toContain(MERGE);
+  });
+
+  it('still holds a major Actions bump once someone else has changed a workflow', () => {
+    expectHeld(run({
+      ecosystem: 'github_actions',
+      type: 'version-update:semver-major',
+      files: '.github/workflows/ci.yml',
+      authors: 'dependabot[bot] owner',
+    }));
   });
 
   it('holds an Electron bump', () => {

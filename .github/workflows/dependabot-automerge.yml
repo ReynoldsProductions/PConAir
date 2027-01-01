@@ -34,13 +34,18 @@ jobs:
         shell: bash
         env:
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
           DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
         run: |
           safe=true
 
-          # Only patch and minor bumps are eligible for auto-merge.
+          # Patch and minor bumps are eligible for auto-merge, and so are
+          # major bumps of GitHub Actions.
           case "$UPDATE_TYPE" in
             version-update:semver-patch|version-update:semver-minor)
+              ;;
+            version-update:semver-major)
+              [ "$ECOSYSTEM" = github_actions ] || safe=false
               ;;
             *)
               safe=false
