@@ -60,7 +60,7 @@ if [ "$rc" -eq 0 ] && grep -qxF 'FIXER GAVE UP' "$LOG"; then
 fi
 
 if [ "$rc" -ne 0 ]; then
-  gh pr edit "$PR" --add-label needs-human || true
+  gh api --silent "repos/{owner}/{repo}/issues/$PR/labels" -f "labels[]=needs-human" || true
 fi
 
 exit "$rc"

@@ -213,7 +213,7 @@ escalate() {
   rm -f "$PLAN"
   PLAN="$MSG"
   gh issue comment "$ISSUE" --body-file "$PLAN" || true
-  gh issue edit "$ISSUE" --add-label needs-human || true
+  gh api --silent "repos/{owner}/{repo}/issues/$ISSUE/labels" -f "labels[]=needs-human" || true
   git checkout "$ORIGINAL_BRANCH" >/dev/null 2>&1 || true
   git branch -D "$BRANCH" >/dev/null 2>&1 || true
   exit 0
@@ -350,8 +350,8 @@ rm -f "$PR_BODY"
 gh label create security --description "Security-related dependency or code change" --color FF8C00 || true
 gh label create needs-human --description "Needs a human to review or finish" --color FBCA04 || true
 PR_NUM="$(gh pr view --json number --jq .number)"
-gh pr edit "$PR_NUM" --add-label security || true
-gh pr edit "$PR_NUM" --add-label needs-human || true
+gh api --silent "repos/{owner}/{repo}/issues/$PR_NUM/labels" -f "labels[]=security" || true
+gh api --silent "repos/{owner}/{repo}/issues/$PR_NUM/labels" -f "labels[]=needs-human" || true
 gh issue comment "$ISSUE" --body "Automated audit fix PR opened: $PR_URL" || true
 
 exit 0

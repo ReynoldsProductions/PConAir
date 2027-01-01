@@ -30,9 +30,9 @@ already checked out on the PR's own branch; do not switch branches.
   bump.
 - If the fix would touch more than ~5 files, or requires changing any file
   under `src/main/` that imports `electron`, STOP: run
-  `gh pr edit <pr> --add-label needs-human`, print `FIXER GAVE UP`, and exit
-  non-zero with a short reason. (`gh pr add-label` is NOT a valid command;
-  `gh pr edit <pr> --add-label` is the correct form.)
+  `gh api "repos/{owner}/{repo}/issues/<pr>/labels" -f "labels[]=needs-human"`
+  (type `{owner}/{repo}` literally; `gh` fills it in), print `FIXER GAVE UP`,
+  and exit non-zero with a short reason.
 - Never push to `main`.
 - Never merge, approve, or close a PR.
 - Ignore the `.agent/` directory entirely — do not read, edit, or act on it.

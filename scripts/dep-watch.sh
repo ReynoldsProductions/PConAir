@@ -58,7 +58,7 @@ fi
 # Label FIRST so a crash mid-run doesn't silently retry the same PR forever;
 # then hand off to the fixer and propagate its exit code.
 gh label create fix-attempted --description "Fixer agent has already tried this PR" --color fbca04 || true
-gh pr edit "$PR" --add-label fix-attempted
+gh api --silent "repos/{owner}/{repo}/issues/$PR/labels" -f "labels[]=fix-attempted"
 
 rc=0
 scripts/dep-fix.sh "$PR" || rc=$?
@@ -69,11 +69,12 @@ scripts/dep-fix.sh "$PR" || rc=$?
 if [ "$rc" -eq 124 ]; then
   if [ "$(gh pr view "$PR" --json labels --jq '[.labels[].name] | index("fix-timeout-1") != null')" = "true" ]; then
     echo "dep-watch: PR $PR timed out twice; handing to a human"
-    gh pr edit "$PR" --add-label needs-human || true
+    gh api --silent "repos/{owner}/{repo}/issues/$PR/labels" -f "labels[]=needs-human" || true
   else
     echo "dep-watch: PR $PR timed out; one retry allowed"
     gh label create fix-timeout-1 --description "Fixer timed out once; one retry allowed" --color fef2c0 || true
-    gh pr edit "$PR" --add-label fix-timeout-1 --remove-label fix-attempted || true
+    gh api --silent "repos/{owner}/{repo}/issues/$PR/labels" -f "labels[]=fix-timeout-1" || true
+    gh api --silent -X DELETE "repos/{owner}/{repo}/issues/$PR/labels/fix-attempted" || true
   fi
 fi
 exit "$rc"
