@@ -5,7 +5,7 @@
 #
 # Serialised runner: picks the oldest open PR labelled needs-fix (that has
 # not been attempted or handed to a human), marks it fix-attempted, and runs
-# scripts/dep-fix.sh on it. Intended to be invoked by the dep-watch.timer
+# scripts/dep-fix.sh on it. A fixer timeout (exit 124) allows one retry. Intended to be invoked by the dep-watch.timer
 # user unit, so PATH is not assumed to be an interactive one.
 set -euo pipefail
 
@@ -58,8 +58,23 @@ fi
 # Label FIRST so a crash mid-run doesn't silently retry the same PR forever;
 # then hand off to the fixer and propagate its exit code.
 gh label create fix-attempted --description "Fixer agent has already tried this PR" --color fbca04 || true
-gh pr edit "$PR" --add-label fix-attempted
+gh api --silent "repos/{owner}/{repo}/issues/$PR/labels" -f "labels[]=fix-attempted"
 
 rc=0
 scripts/dep-fix.sh "$PR" || rc=$?
+
+# dep-fix.sh exits 124 when its time cap was hit. The first timeout gets one
+# retry (the fix-attempted label is removed and fix-timeout-1 marks it); a
+# second timeout hands the PR to a human.
+if [ "$rc" -eq 124 ]; then
+  if [ "$(gh pr view "$PR" --json labels --jq '[.labels[].name] | index("fix-timeout-1") != null')" = "true" ]; then
+    echo "dep-watch: PR $PR timed out twice; handing to a human"
+    gh api --silent "repos/{owner}/{repo}/issues/$PR/labels" -f "labels[]=needs-human" || true
+  else
+    echo "dep-watch: PR $PR timed out; one retry allowed"
+    gh label create fix-timeout-1 --description "Fixer timed out once; one retry allowed" --color fef2c0 || true
+    gh api --silent "repos/{owner}/{repo}/issues/$PR/labels" -f "labels[]=fix-timeout-1" || true
+    gh api --silent -X DELETE "repos/{owner}/{repo}/issues/$PR/labels/fix-attempted" || true
+  fi
+fi
 exit "$rc"

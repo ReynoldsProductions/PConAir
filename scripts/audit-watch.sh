@@ -66,7 +66,7 @@ fi
 # Label FIRST so a crash mid-run doesn't silently retry the same issue forever;
 # then hand off to the fixer and propagate its exit code.
 gh label create fix-attempted --description "Fixer agent has already tried this" --color fbca04 || true
-gh issue edit "$ISSUE" --add-label fix-attempted
+gh api --silent "repos/{owner}/{repo}/issues/$ISSUE/labels" -f "labels[]=fix-attempted"
 
 rc=0
 scripts/audit-fix.sh "$ISSUE" || rc=$?

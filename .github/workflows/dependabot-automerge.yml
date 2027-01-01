@@ -10,12 +10,16 @@ permissions:
 
 jobs:
   automerge:
-    # Only react to PRs opened or pushed by Dependabot itself.
-    if: github.actor == 'dependabot[bot]'
+    # Every push to a Dependabot PR, including the fixer agent's: the policy
+    # has to be re-applied to what the PR contains now.
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     env:
       PR_URL: ${{ github.event.pull_request.html_url }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # No checkout in this job, so gh cannot infer the repo.
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
@@ -23,7 +27,7 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Auto-merge safe updates or label for review
+      - name: Auto-merge safe updates or hold for review
         # Dependabot-controlled values (update-type, dependency-names) and the
         # PR's diff are untrusted: they reach the shell only via env vars and
         # are matched against fixed patterns, never interpolated into code.
@@ -59,20 +63,35 @@ jobs:
             done
           fi
 
+          # Fetched up front so that a failed API call fails the job instead of
+          # reading as "nothing matched".
+          files=$(gh pr diff --name-only "$PR_URL")
+          authors=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER/commits" --paginate \
+            --jq '.[].author.login // "unknown"')
+
           # Never auto-merge anything that touches the main-process code.
-          if [ "$safe" = true ]; then
-            if gh pr diff --name-only "$PR_URL" \
-               | grep -Eq '^src/main/'; then
+          if [ "$safe" = true ] && grep -Eq '^src/main/' <<<"$files"; then
+            safe=false
+          fi
+
+          # A commit from anyone but Dependabot (the fixer agent) must not
+          # merge unreviewed if it changes what grades it.
+          if [ "$safe" = true ] && grep -qvxF 'dependabot[bot]' <<<"$authors"; then
+            if grep -Eq '^(tests|scripts|\.github|\.opencode)/|(^|/)(vitest\.config|tsconfig)[^/]*$' <<<"$files"; then
               safe=false
             fi
           fi
 
           if [ "$safe" = true ]; then
+            gh pr edit "$PR_URL" --remove-label needs-review || true
             gh pr merge --auto --squash "$PR_URL"
           else
-            # Label for a human; create the label if the repo lacks it.
-            gh label create needs-human \
-              --description "Dependabot PR that needs human review (major, Electron, or src/main change)" \
+            # An earlier push may have armed auto-merge.
+            gh pr merge --disable-auto "$PR_URL" || true
+            # needs-review, not needs-human: dep-watch skips needs-human, and a
+            # held PR with failing CI should still reach the fixer.
+            gh label create needs-review \
+              --description "Dependabot PR held for review (major, Electron, src/main, or a changed check)" \
               --color f9d0f4 || true
-            gh pr edit "$PR_URL" --add-label needs-human
+            gh pr edit "$PR_URL" --add-label needs-review
           fi
