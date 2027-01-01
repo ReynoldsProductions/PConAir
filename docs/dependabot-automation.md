@@ -19,7 +19,7 @@ qwen3.8:27b via opencode, task by task, per
    on the PR with the failed job names and the last 40 lines of the failing
    log (`gh run view --log-failed | tail -40`), then adds `needs-fix`. It
    skips PRs already labelled `needs-fix`.
-4. **The watcher** (`scripts/dep-watch.sh`, every 30 minutes via the
+4. **The watcher** (`scripts/dep-watch.sh`, daily (06:30) via the
    `dep-watch.timer` user unit, `flock`-guarded against overlap) lists open
    PRs labelled `needs-fix`, drops any that also have `needs-human` or
    `fix-attempted`, and takes the **oldest one only** (single GPU, one job at
@@ -41,7 +41,7 @@ qwen3.8:27b via opencode, task by task, per
 
 | Label | Who sets it | Meaning | What a human does |
 |---|---|---|---|
-| `needs-fix` | Triage workflow, when CI fails on a `dependabot/*` branch | Failing Dependabot PR, queued for the fixer | Nothing, unless it is still failing later: the watcher picks up the oldest one within ~30 min |
+| `needs-fix` | Triage workflow, when CI fails on a `dependabot/*` branch | Failing Dependabot PR, queued for the fixer | Nothing, unless it is still failing later: the watcher picks up the oldest one within a day |
 | `fix-attempted` | `dep-watch.sh`, before running the fixer | The fixer agent has already tried this PR; the watcher will never retry it | If CI is still red after the fix, fix or merge it manually (the loop will not touch it again) |
 | `needs-human` | Auto-merge workflow (major, `electron`, `@electron-forge/*`, or `src/main/` change); fixer agent or `dep-fix.sh` on give-up | Needs human review: risky update or the fixer gave up | Review the PR (major bumps and any `src/main/**` / Electron work are always human-only), fix or merge by hand |
 

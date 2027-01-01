@@ -82,7 +82,7 @@ Acceptance: `bash -n scripts/dep-fix.sh` and `shellcheck` (if present) clean.
 ### T4 — Watcher (runs on SkullAi, serialised)
 Files: `scripts/dep-watch.sh`, `scripts/systemd/dep-watch.service`,
 `scripts/systemd/dep-watch.timer`
-- Every 30 min: `gh pr list --label needs-fix --state open`, drop any that
+- Daily (originally every 30 min): `gh pr list --label needs-fix --state open`, drop any that
   already have `needs-human` or `fix-attempted`, take the OLDEST ONE only
   (single GPU, one job at a time), add label `fix-attempted`, run
   `scripts/dep-fix.sh <pr>`. Use `flock` so overlapping runs exit.
